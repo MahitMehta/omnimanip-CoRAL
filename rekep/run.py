@@ -215,6 +215,53 @@ def unloadable(p):
     return bad
 
 
+def carried(d, meta):
+    """What each held stage can move, and the constraints it can't satisfy. A grasp carries the keypoints of its
+    keypoint's object (rekep/DEVIATIONS.md row 3: its largest SAM mask), as execute does. A constraint of a stage
+    holding it (after the grasp stage, up to its release) that no rigid motion of those keypoints and the gripper
+    changes, but that the capture keypoints violate, stays violated whatever the robot does.
+    -> ({grasp keypoint: carried keypoints}, [(stage, function, value at capture, carried keypoints)])."""
+    _, _, _, packet, masks, _, _ = frame(d)
+    kp = json.loads((d / "keypoints.json").read_text())
+    K0, px = np.array(kp["positions"]), kp["pixels"]
+    ratio = C.config(*C.workspace(packet))["keypoint_proposer"]["max_mask_ratio"]
+    obj = [C.object_id(masks, p, ratio) for p in px]
+    rng = np.random.default_rng(0)
+    moves = [  # rigid motions about the grasp keypoint: 5 cm, 30 deg
+        (
+            Rotation.from_rotvec(rng.normal(size=3) * 0.3).as_matrix(),
+            rng.normal(size=3) * 0.05,
+        )
+        for _ in range(4)
+    ]
+    carry, unmovable = {}, []
+    for g_stage, g in enumerate(meta["grasp_keypoints"], 1):
+        if g == -1:
+            continue
+        on = [i for i, o in enumerate(obj) if o == obj[g]]
+        carry[g] = on
+        rel = [
+            s
+            for s, k in enumerate(meta["release_keypoints"], 1)
+            if k == g and s >= g_stage
+        ]
+        for s in range(g_stage + 1, min(rel + [meta["num_stages"]]) + 1):
+            for kind in ("subgoal", "path"):
+                f = d / "program" / f"stage{s}_{kind}_constraints.txt"
+                for fn in (
+                    load_functions_from_txt(str(f), lambda i: 0.0) if f.exists() else []
+                ):
+                    v0 = float(fn(K0[g], K0))
+                    moved = []
+                    for Rm, t in moves:
+                        K = K0.copy()
+                        K[on] = (K0[on] - K0[g]) @ Rm.T + K0[g] + t
+                        moved.append(float(fn(K0[g] + t, K)))
+                    if v0 > 0 and np.allclose(moved, v0, atol=1e-6):
+                        unmovable.append((s, fn.__name__, round(v0, 3), on))
+    return carry, unmovable
+
+
 def program(d, a):
     """ReKep's constraint generation: its prompt template and parser, our VLM."""
     png = (d / "keypoints.png").read_bytes()
@@ -268,6 +315,14 @@ def program(d, a):
         raise RuntimeError(
             f"program: the stage functions use names ReKep's loader doesn't provide (only np and "
             f"get_grasping_cost_by_keypoint_idx), so execute would fail: {bad}; see {p / 'output_raw.txt'}"
+        )
+    carry, unmovable = carried(d, meta)
+    for g, on in carry.items():
+        print(f"program: grasping keypoint {g} carries keypoints {on}")
+    for s, name, v, on in unmovable:
+        print(
+            f"WARNING program: stage {s}'s {name} is {v} at capture and no motion of the held keypoints {on} or "
+            f"the gripper changes it, so it stays violated (a keypoint it needs isn't on the grasped object?)"
         )
 
 
