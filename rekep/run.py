@@ -41,6 +41,9 @@ from . import core as C
 ROBOT_SHARE = 0.5  # a SAM mask this much on the robot mask proposes no keypoints
 STAGES = ("capture", "keypoints", "program", "preview", "execute")
 PROMPT = ROOT / "third_party" / "ReKep" / "vlm_query" / "prompt_template.txt"
+# the released template's note on what a constraint may use, and the sentence we add after it (DEVIATIONS row 8)
+USE_NOTE = "- Inside of each function, you may use native Python functions, any NumPy functions, and the provided `get_grasping_cost_by_keypoint_idx` function.\n"
+SELF_CONTAINED = "- Each constraint function must be self-contained: it may not call helper functions or use variables defined outside it (only `np` and `get_grasping_cost_by_keypoint_idx` are available to it), so repeat any shared code inside each function.\n"
 CAPTURE_SRV = ROOT / "ros2_ws" / "src" / "omnimanip_interfaces" / "srv" / "Capture.srv"
 
 
@@ -215,7 +218,11 @@ def unloadable(p):
 def program(d, a):
     """ReKep's constraint generation: its prompt template and parser, our VLM."""
     png = (d / "keypoints.png").read_bytes()
-    prompt = PROMPT.read_text().format(instruction=a.task)
+    template = PROMPT.read_text()
+    assert template.count(USE_NOTE) == 1, "ReKep's prompt template changed"
+    prompt = template.replace(USE_NOTE, USE_NOTE + SELF_CONTAINED).format(
+        instruction=a.task
+    )
     r = litellm.completion(
         model=VLM_MODEL,
         messages=[
