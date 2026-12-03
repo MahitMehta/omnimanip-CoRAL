@@ -3,7 +3,8 @@ reference feature is the mean feature of the points within 2 cm of it, fixed for
 most cosine-similar to it (at least 0.6), outliers rejected by median deviation (m = 2), their mean point; a uniform
 filter over the last 10 positions. A keypoint only matches points within GATE of its last position (the paper
 searches the whole image; alike parts of other objects, e.g. a cup's handle for a teapot's, pulled keypoints onto
-them)."""
+them), and never the robot's pixels (`robot`: the arm and gripper, as the scene SDF leaves them out), which carried
+keypoints the arm covered away with it."""
 
 from collections import deque
 
@@ -24,17 +25,18 @@ class Tracker:
             np.asarray(T_base_cam, float),
         )
 
-    def _features(self, rgb, depth):
-        """Unit DINOv2 features and base_link points of the pixels with depth."""
+    def _features(self, rgb, depth, robot):
+        """Unit DINOv2 features and base_link points of the pixels with depth, not on the robot."""
         t, _, _, _, info = self.kp._preprocess(rgb, None, [])
         F = self.kp._get_features(t, info)
-        ok = torch.from_numpy((depth > 0).reshape(-1)).to(F.device)
+        keep = (depth > 0) & ~robot
+        ok = torch.from_numpy(keep.reshape(-1)).to(F.device)
         return torch.nn.functional.normalize(F[ok].float(), dim=-1), C.points(
             depth, self.K, self.T
-        )[depth > 0]
+        )[keep]
 
-    def start(self, rgb, depth, keypoints):
-        F, P = self._features(rgb, depth)
+    def start(self, rgb, depth, robot, keypoints):
+        F, P = self._features(rgb, depth, robot)
         refs = []
         for k in np.asarray(keypoints, float):
             d = np.linalg.norm(P - k, axis=1)
@@ -48,8 +50,8 @@ class Tracker:
         return self.positions()
 
     @torch.inference_mode()
-    def update(self, rgb, depth):
-        F, P = self._features(rgb, depth)
+    def update(self, rgb, depth, robot):
+        F, P = self._features(rgb, depth, robot)
         sim = F @ self.ref.T  # pixels x keypoints
         far = (
             torch.cdist(

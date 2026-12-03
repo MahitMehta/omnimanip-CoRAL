@@ -131,16 +131,26 @@ class Env:
             self.last, self.kps = f, np.array(keypoints, float)
             self.kps0 = self.kps.copy()
             return
-        self.last, self.kps = f, self.tracker.start(f["rgb"], f["depth"], keypoints)
+        self.last, self.kps = (
+            f,
+            self.tracker.start(f["rgb"], f["depth"], self._robot_mask(f), keypoints),
+        )
         self.kps0 = self.kps.copy()
         threading.Thread(target=self._track, daemon=True).start()
 
     def _track(self):
+        curobo = motion.cli(
+            30
+        )  # the robot mask: this thread's own socket (the loop's is in use concurrently)
         while not self.stop.is_set():
             t0 = time.time()
             try:
                 f = self.arm.frame()
-                self.kps, self.last = self.tracker.update(f["rgb"], f["depth"]), f
+                robot = self._robot_mask(f, curobo)
+                self.kps, self.last = (
+                    self.tracker.update(f["rgb"], f["depth"], robot),
+                    f,
+                )
             except Exception as e:  # noqa: BLE001 -- a lost frame; the last keypoints stand
                 self.log["events"].append({"t": time.time(), "track_error": str(e)})
             time.sleep(max(0.0, 1 / TRACK_HZ - (time.time() - t0)))
@@ -166,10 +176,10 @@ class Env:
         return self.get_ee_pose()[:3]
 
     # --- collision geometry (paper A.8): the scene SDF without the arm and the held object; gripper + held points
-    def _robot_mask(self, f):
+    def _robot_mask(self, f, curobo=None):
         if "robot_mask" in f:
             return np.asarray(f["robot_mask"], bool)
-        rep = self.curobo.call(
+        rep = (curobo or self.curobo).call(
             {
                 "cmd": "robot_mask",
                 "depth": np.asarray(f["depth"], np.float32),
