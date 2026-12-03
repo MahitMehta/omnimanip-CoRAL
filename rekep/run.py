@@ -566,8 +566,9 @@ def main():
     ap.add_argument(
         "--backtrack-tol",
         type=float,
-        default=0.10,
-        help="a path constraint above this sends the loop back a stage (ReKep's constraint_tolerance, 0.10)",
+        default=0.2,
+        help="a path constraint above this sends the loop back a stage (ReKep's constraint_tolerance; paper: > 0, "
+        "code: 0.10; rekep/DEVIATIONS.md row 9)",
     )
     ap.add_argument(
         "--grasp-extra-depth",
