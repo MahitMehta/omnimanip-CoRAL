@@ -98,6 +98,9 @@ class Env:
         self.plane, self.sim_mesh = packet["plane"], False
         self.table = C.table(packet)  # filled solid in the SDF
         self.tracking, self.held_on, self.held_kps = tracking, [], np.zeros((0, 3))
+        self.stage_kps = np.zeros(
+            (0, 3)
+        )  # the keypoints as the current stage began (Main._update_stage)
         self.stop = threading.Event()
         self.table_z = cfg["path_solver"]["table_z"]
         self.arm, self.cfg, self.log = arm, cfg, log
@@ -295,16 +298,20 @@ class Env:
         self.log["events"].append({"t": time.time(), "close": rep})
         if rep[
             "grasped"
-        ]:  # the grasp keypoint's object, its capture points moved with its tracked keypoints
+        ]:  # the grasp keypoint's object, its capture points moved with its keypoints as tracked when the grasp
+            # stage began (closing in, the fingers hide them and the tracker drifts them)
             obj = self.kp_obj[self.grasp_keypoint]
             on = [i for i, o in enumerate(self.kp_obj) if o == obj]
             P = C.points(self.cap_depth, self.K, self.T)[
                 self.masks[obj] & (self.cap_depth > 0)
             ]
-            P = P + (self.kps[on] - self.kps0[on]).mean(0)
+            P = P + (self.stage_kps[on] - self.kps0[on]).mean(0)
             E = np.linalg.inv(C.mat(self.get_ee_pose()))
             self.held = (obj, P @ E[:3, :3].T + E[:3, 3])
-            self.held_on, self.held_kps = on, self.kps[on] @ E[:3, :3].T + E[:3, 3]
+            self.held_on, self.held_kps = (
+                on,
+                self.stage_kps[on] @ E[:3, :3].T + E[:3, 3],
+            )
 
     def open_gripper(self):
         self.log["events"].append(
@@ -349,6 +356,7 @@ class Loop(Main):
         super()._update_stage(stage)
         self.grasp = None
         self.env.grasp_keypoint = self.program_info["grasp_keypoints"][stage - 1]
+        self.env.stage_kps = self.env.get_keypoint_positions()
         self.env.log["stages"].append({"t": time.time(), "stage": stage})
 
     def _get_next_subgoal(self, from_scratch):
