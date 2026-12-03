@@ -30,11 +30,17 @@ EE_T_TOOL0 = np.linalg.inv(TOOL0_T_EE)
 REACH, BELOW, HEIGHT = 0.85, 0.02, 0.5
 
 
-def workspace(packet):
-    """ReKep's bounds_min/max in base_link: BELOW under the table's height under the base, up HEIGHT, +-REACH."""
+def table(packet):
+    """The fitted table plane in base_link: (n, d) with n @ x + d > 0 above it."""
     T = np.array(packet["t_base_cam"]["T"])
     n = T[:3, :3] @ packet["plane"]["n"]
-    z = -(packet["plane"]["d"] - n @ T[:3, 3]) / n[2]
+    return n, packet["plane"]["d"] - n @ T[:3, 3]
+
+
+def workspace(packet):
+    """ReKep's bounds_min/max in base_link: BELOW under the table's height under the base, up HEIGHT, +-REACH."""
+    n, d = table(packet)
+    z = -d / n[2]
     return np.array([-REACH, -REACH, z - BELOW]), np.array([REACH, REACH, z + HEIGHT])
 
 
@@ -190,14 +196,21 @@ def points(depth, K, T_base_cam):
     return p @ T_base_cam[:3, :3].T + T_base_cam[:3, 3]
 
 
-def sdf_voxels(P, lo, hi, res):
+def sdf_voxels(P, lo, hi, res, plane):
     """ReKep's scene SDF (positive inside, negative outside, on the grid its solvers interpolate) from observed
-    points: a voxel holding a point is occupied; one view, so what lies behind a surface counts as free."""
+    points: a voxel holding a point is occupied, and so is every voxel under the table `plane` (table(packet)); one
+    view, so what lies behind any other surface counts as free."""
     shape = np.ceil((hi - lo) / res).astype(int)
     i = np.round((P - lo) / (hi - lo) * (shape - 1)).astype(int)
     i = i[np.all((i >= 0) & (i < shape), axis=1)]
     occ = np.zeros(shape, bool)
     occ[tuple(i.T)] = True
+    x, y, z = (np.linspace(lo[k], hi[k], shape[k]) for k in range(3))
+    n, d = plane
+    under = (
+        -(n[0] * x[:, None] + n[1] * y[None, :] + d) / n[2]
+    )  # the table's height under each column
+    occ |= z[None, None, :] < under[:, :, None]
     inside, outside = (np.asarray(distance_transform_edt(m)) for m in (occ, ~occ))
     return np.where(occ, inside, -outside) * res
 

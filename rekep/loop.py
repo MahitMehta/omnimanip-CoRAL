@@ -96,6 +96,7 @@ class Env:
         )
         self.grasp_extra_depth, self.live_grasp = 0.0, None
         self.plane, self.sim_mesh = packet["plane"], False
+        self.table = C.table(packet)  # filled solid in the SDF
         self.tracking, self.held_on, self.held_kps = tracking, [], np.zeros((0, 3))
         self.stop = threading.Event()
         self.table_z = cfg["path_solver"]["table_z"]
@@ -209,7 +210,7 @@ class Env:
         H = self._held_points()
         if len(H):
             P = P[KDTree(H).query(P, distance_upper_bound=HELD_CLEAR)[0] > HELD_CLEAR]
-        return C.sdf_voxels(P, self.lo, self.hi, res)
+        return C.sdf_voxels(P, self.lo, self.hi, res, self.table)
 
     def get_collision_points(self):
         return np.vstack([C.gripper_points(self.get_ee_pose()), self._held_points()])

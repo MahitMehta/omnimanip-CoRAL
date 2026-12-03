@@ -318,7 +318,9 @@ def preview(d, a):
         movable = np.r_[True, on_held()]
         keys = np.vstack([pose[:3], kps])
         scene = P[(depth > 0) & ~rmask & ~state["held"]]
-        sdf = C.sdf_voxels(scene, lo, hi, cfg["main"]["sdf_voxel_size"])
+        sdf = C.sdf_voxels(
+            scene, lo, hi, cfg["main"]["sdf_voxel_size"], C.table(packet)
+        )
         cpts = np.vstack([C.gripper_points(pose), held_pts])
         goal, gd = sub.solve(
             pose,
