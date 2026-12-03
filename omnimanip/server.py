@@ -25,7 +25,7 @@ from . import calib
 from . import constraints as C
 from . import directions as D
 from . import grasp as G
-from . import motion, rrc, viz
+from . import motion, rrc, viz, vlm
 from . import perception as P
 from . import points as Pt
 from . import shared_perception as S
@@ -64,6 +64,8 @@ def _fields(r, obj, element):
 
 def marks(r):
     packet = json.loads(r["packet_json"])
+    # this process makes the run's VLM calls (stages 3, 11, 12, 14)
+    (Path(r["run_dir"]) / "vlm.json").write_text(json.dumps(vlm.SETTINGS, indent=1))
     cal = calib.save(
         r["run_dir"], r["rgb"], r["K"], packet
     )  # a warning only: run_task logs it from the report
