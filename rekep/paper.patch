@@ -1,3 +1,16 @@
+diff --git a/main.py b/main.py
+index f0c0de3..e56fcc4 100644
+--- a/main.py
++++ b/main.py
+@@ -167,7 +167,7 @@ class Main:
+                     precise = len(self.action_queue) == 0
+                     self.env.execute_action(next_action, precise=precise)
+                     count += 1
+-                if len(self.action_queue) == 0:
++                if len(self.action_queue) == 0 and self._reached_subgoal():  # paper Sec. 3.3: within a tolerance of the sub-goal
+                     if self.is_grasp_stage:
+                         self._execute_grasp_action()
+                     elif self.is_release_stage:
 diff --git a/path_solver.py b/path_solver.py
 index 1ffb667..4b2d117 100644
 --- a/path_solver.py

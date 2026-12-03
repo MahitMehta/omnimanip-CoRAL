@@ -342,6 +342,13 @@ class Env:
         self.stop.set()
 
 
+SUBGOAL_POS, SUBGOAL_ROT, SUBGOAL_RETRIES = (
+    0.02,
+    np.radians(10),
+    3,
+)  # paper Sec. 3.3's tolerance (no value given)
+
+
 class Loop(Main):
     """main.Main with our environment and solvers; the grasp stage's sub-goal from AnyGrasp."""
 
@@ -355,10 +362,43 @@ class Loop(Main):
 
     def _update_stage(self, stage):
         super()._update_stage(stage)
-        self.grasp = None
+        self.grasp, self.retries = None, 0
         self.env.grasp_keypoint = self.program_info["grasp_keypoints"][stage - 1]
         self.env.stage_kps = self.env.get_keypoint_positions()
         self.env.log["stages"].append({"t": time.time(), "stage": stage})
+
+    def _reached_subgoal(self):
+        """Paper Sec. 3.3: a stage ends once the end effector is within a small tolerance of the sub-goal (ReKep's code
+        ends it once the path has run). With the path run, the sub-goal is solved again on the current keypoints; farther
+        than SUBGOAL_POS / SUBGOAL_ROT from it (the scene moved during the solves or the move), the loop goes on toward it,
+        at most SUBGOAL_RETRIES times a stage."""
+        self.keypoints = np.concatenate(
+            [[self.env.get_ee_pos()], self.env.get_keypoint_positions()], axis=0
+        )
+        self.curr_ee_pose = self.env.get_ee_pose()
+        self.curr_joint_pos = self.env.get_arm_joint_postions()
+        self.sdf_voxels = self.env.get_sdf_voxels(self.config["sdf_voxel_size"])
+        self.collision_points = self.env.get_collision_points()
+        goal = self._get_next_subgoal(from_scratch=False)
+        pos = float(np.linalg.norm(goal[:3] - self.curr_ee_pose[:3]))
+        rot = float(
+            2 * np.arccos(min(1.0, abs(float(goal[3:] @ self.curr_ee_pose[3:]))))
+        )
+        reached = pos <= SUBGOAL_POS and rot <= SUBGOAL_ROT
+        self.env.log["events"].append(
+            {
+                "t": time.time(),
+                "subgoal_check": {
+                    "pos_m": pos,
+                    "rot_deg": np.degrees(rot),
+                    "retry": self.retries,
+                },
+            }
+        )
+        if reached or self.retries >= SUBGOAL_RETRIES:
+            return True
+        self.retries += 1
+        return False
 
     def _get_next_subgoal(self, from_scratch):
         t0 = time.time()
