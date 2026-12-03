@@ -220,6 +220,11 @@ def program(d, a):
         "task": a.task,
         "init_keypoint_positions": kp["positions"],
         "num_keypoints": len(kp["positions"]),
+        "vlm": {
+            "model": VLM_MODEL,
+            "returned_model": r.model,
+            "reasoning_effort": VLM_REASONING,
+        },
         **ConstraintGenerator._parse_other_metadata(None, out),  # type: ignore[arg-type]
     }
     dump(meta, p / "metadata.json")
@@ -532,6 +537,11 @@ def main():
             print(f"[time] {st}: {times[st]} s", flush=True)
     print(f"[time] total: {sum(times.values()):.1f} s {times}", flush=True)
     (d / "times.json").write_text(json.dumps(times))
+    if a.plan and not offline:
+        print(
+            f"execute: .venv/bin/python -m rekep.run --run {d.resolve()} --from execute",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":
