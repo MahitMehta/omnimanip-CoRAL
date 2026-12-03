@@ -156,8 +156,10 @@ class Env:
             time.sleep(max(0.0, 1 / TRACK_HZ - (time.time() - t0)))
 
     def get_keypoint_positions(self):
+        """Tracked (or, --no-tracking, the planning frame's) keypoints; the held object's ride with the gripper from
+        where they were at the grasp (hidden in its fingers, the tracker would leave them behind)."""
         K = self.kps.copy()
-        if not self.tracking and self.held is not None:
+        if self.held is not None:
             E = C.mat(self.get_ee_pose())
             K[self.held_on] = self.held_kps @ E[:3, :3].T + E[:3, 3]
         return K
@@ -308,10 +310,12 @@ class Env:
         self.log["events"].append(
             {"t": time.time(), "open": self.arm("gripper", close=False)}
         )
-        if (
-            not self.tracking
-        ):  # the released object's keypoints stay where the gripper left them
-            self.kps = self.get_keypoint_positions()
+        K = (
+            self.get_keypoint_positions()
+        )  # the released object's keypoints stay where the gripper left them
+        if self.tracking and self.held is not None:
+            self.tracker.place(self.held_on, K[self.held_on])
+        self.kps = K
         self.held = None
 
     def get_gripper_open_action(self):
@@ -369,6 +373,9 @@ class Loop(Main):
                 "s": time.time() - t0,
                 "from_scratch": from_scratch,
                 "pose": pose.tolist(),
+                "keypoints": np.round(
+                    self.keypoints[1:], 4
+                ).tolist(),  # what it solved with
             }
         )
         return pose

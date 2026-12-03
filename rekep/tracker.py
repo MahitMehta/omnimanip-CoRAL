@@ -4,8 +4,10 @@ most cosine-similar to it (at least 0.6), outliers rejected by median deviation 
 filter over the last 10 positions. A keypoint only matches points within GATE of its last position (the paper
 searches the whole image; alike parts of other objects, e.g. a cup's handle for a teapot's, pulled keypoints onto
 them), and never the robot's pixels (`robot`: the arm and gripper, as the scene SDF leaves them out), which carried
-keypoints the arm covered away with it."""
+keypoints the arm covered away with it. The held object's keypoints are not taken from here (rekep/loop.py: they ride
+with the gripper, hidden in its fingers); on release they restart where the gripper left them (`place`)."""
 
+import threading
 from collections import deque
 
 import numpy as np
@@ -47,11 +49,22 @@ class Tracker:
             refs.append(F[torch.as_tensor(sel, device=F.device)].mean(0))
         self.ref = torch.nn.functional.normalize(torch.stack(refs), dim=-1)
         self.hist = deque([np.asarray(keypoints, float)], maxlen=WINDOW)
+        self.lock = threading.Lock()
         return self.positions()
+
+    def place(self, idx, positions):
+        """Keypoints idx are at positions now (a released object's, where the gripper left it)."""
+        with self.lock:
+            for h in self.hist:
+                h[idx] = positions
 
     @torch.inference_mode()
     def update(self, rgb, depth, robot):
         F, P = self._features(rgb, depth, robot)
+        with self.lock:
+            return self._match(F, P)
+
+    def _match(self, F, P):
         sim = F @ self.ref.T  # pixels x keypoints
         far = (
             torch.cdist(
