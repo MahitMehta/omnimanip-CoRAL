@@ -11,6 +11,8 @@ import torch
 import transform_utils as TU
 from keypoint_proposal import KeypointProposer
 from numba import njit
+import path_solver
+import subgoal_solver
 from path_solver import PathSolver
 from scipy.ndimage import distance_transform_edt, minimum_filter
 from scipy.spatial.transform import Rotation
@@ -439,3 +441,66 @@ TU.quat2mat = _one_or_scipy(_quat2mat, TU.quat2mat, 1)
 TU.mat2quat = _one_or_scipy(_mat2quat, TU.mat2quat, 2)
 TU.euler2quat = _one_or_scipy(_euler2quat, TU.euler2quat, 1)
 SubgoalSolver._setup_sdf = PathSolver._setup_sdf = _setup_sdf  # type: ignore[assignment]
+
+
+# The solvers' per-sample helpers, compiled (the same arithmetic; the annealing calls them ~10^5-10^6 times a solve)
+@njit(cache=True)
+def _transform_keypoints(T, K, movable):
+    out = K.copy()
+    for i in range(K.shape[0]):
+        if movable[i]:
+            for r in range(3):
+                out[i, r] = (
+                    T[r, 0] * K[i, 0] + T[r, 1] * K[i, 1] + T[r, 2] * K[i, 2] + T[r, 3]
+                )
+    return out
+
+
+@njit(cache=True)
+def _poses_quat2mat(P):
+    out = np.zeros((P.shape[0], 4, 4))
+    for i in range(P.shape[0]):
+        out[i, :3, :3], out[i, :3, 3], out[i, 3, 3] = _quat2mat(P[i, 3:]), P[i, :3], 1.0
+    return out
+
+
+@njit(cache=True)
+def _poses_euler2mat(P):
+    out = np.zeros((P.shape[0], 4, 4))
+    for i in range(P.shape[0]):
+        out[i, :3, :3], out[i, :3, 3], out[i, 3, 3] = (
+            _quat2mat(_euler2quat(P[i, 3:])),
+            P[i, :3],
+            1.0,
+        )
+    return out
+
+
+@njit(cache=True)
+def _poses_mat2quat(M):
+    out = np.empty((M.shape[0], 7))
+    for i in range(M.shape[0]):
+        out[i, :3], out[i, 3:] = M[i, :3, 3], _mat2quat(M[i, :3, :3])
+    return out
+
+
+def _batched(fast, k):
+    """A transform_utils pose conversion (k dims per pose), compiled; a single pose in and out as the original."""
+
+    def f(x):
+        x = np.ascontiguousarray(x, float)
+        return fast(x) if x.ndim == k + 1 else fast(x[None])[0]
+
+    return f
+
+
+path_solver.transform_keypoints = subgoal_solver.transform_keypoints = lambda T, K, m: (
+    _transform_keypoints(
+        np.ascontiguousarray(T, float),
+        np.ascontiguousarray(K, float),
+        np.asarray(m, np.bool_),
+    )
+)
+TU.convert_pose_quat2mat = _batched(_poses_quat2mat, 1)
+TU.convert_pose_euler2mat = _batched(_poses_euler2mat, 1)
+TU.convert_pose_mat2quat = _batched(_poses_mat2quat, 2)

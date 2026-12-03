@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 uv sync
 git submodule update --init
-# ReKep's released solvers set to the paper's real-robot values (rekep/paper.patch; reset first so reruns apply once)
+# ReKep's released solvers set to the paper's real-robot values, plus a scalar np.clip made max() for speed (rekep/paper.patch; reset first so reruns apply once)
 git -C third_party/ReKep checkout -- . && git -C third_party/ReKep apply "$PWD/rekep/paper.patch"
 
 SITE=$(uv run python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')

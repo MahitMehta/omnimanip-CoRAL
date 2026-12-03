@@ -1,5 +1,5 @@
 diff --git a/path_solver.py b/path_solver.py
-index 1ffb667..202ed42 100644
+index 1ffb667..4b2d117 100644
 --- a/path_solver.py
 +++ b/path_solver.py
 @@ -14,6 +14,8 @@ from utils import (
@@ -58,6 +58,15 @@ index 1ffb667..202ed42 100644
  
      # penalize path length
      pos_length, rot_length = path_length(poses_homo)
+@@ -100,7 +120,7 @@ def objective(opt_vars,
+             for constraint in path_constraints:
+                 violation = constraint(transformed_keypoints[0], transformed_keypoints[1:])
+                 path_violation.append(violation)
+-                path_constraint_cost += np.clip(violation, 0, np.inf)
++                path_constraint_cost += max(violation, 0.0)  # np.clip on one number, slow
+         path_constraint_cost = 200.0*path_constraint_cost
+         debug_dict['path_constraint_cost'] = path_constraint_cost
+         debug_dict['path_violation'] = path_violation
 @@ -127,6 +147,7 @@ class PathSolver:
          self.ik_solver = ik_solver
          self.reset_joint_pos = reset_joint_pos
@@ -111,7 +120,7 @@ index 1ffb667..202ed42 100644
          return poses_quat, debug_dict
 \ No newline at end of file
 diff --git a/subgoal_solver.py b/subgoal_solver.py
-index 4e50614..bfdf3e9 100644
+index 4e50614..16ffdf8 100644
 --- a/subgoal_solver.py
 +++ b/subgoal_solver.py
 @@ -12,6 +12,8 @@ from utils import (
@@ -162,6 +171,24 @@ index 4e50614..bfdf3e9 100644
      # reachability cost (approximated by number of IK iterations + regularization from reset joint pos)
      max_iterations = 20
      ik_result = ik_solver.solve(
+@@ -83,7 +93,7 @@ def objective(opt_vars,
+         for constraint in goal_constraints:
+             violation = constraint(transformed_keypoints[0], transformed_keypoints[1:])
+             subgoal_violation.append(violation)
+-            subgoal_constraint_cost += np.clip(violation, 0, np.inf)
++            subgoal_constraint_cost += max(violation, 0.0)  # np.clip on one number, slow
+         subgoal_constraint_cost = 200.0*subgoal_constraint_cost
+         debug_dict['subgoal_constraint_cost'] = subgoal_constraint_cost
+         debug_dict['subgoal_violation'] = subgoal_violation
+@@ -98,7 +108,7 @@ def objective(opt_vars,
+         for constraint in path_constraints:
+             violation = constraint(transformed_keypoints[0], transformed_keypoints[1:])
+             path_violation.append(violation)
+-            path_constraint_cost += np.clip(violation, 0, np.inf)
++            path_constraint_cost += max(violation, 0.0)  # np.clip on one number, slow
+         path_constraint_cost = 200.0*path_constraint_cost
+         debug_dict['path_constraint_cost'] = path_constraint_cost
+         debug_dict['path_violation'] = path_violation
 @@ -215,14 +225,19 @@ class SubgoalSolver:
          # normalize opt variables to [0, 1]
          pos_bounds_min = self.config['bounds_min']
