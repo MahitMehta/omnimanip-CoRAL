@@ -25,7 +25,7 @@ from . import points as Pt
 from . import rrc as R
 from . import shared_perception as S
 from . import targetpose as TP
-from . import viz
+from . import viz, vlm
 
 
 def dump(o, path):
@@ -123,6 +123,7 @@ def perception(r, a):
     dump(packet, r.dir / "packet.json")
     dump(mrep, r.dir / "marks_report.json")
     dump(plan, r.dir / "plan.json")
+    dump(vlm.SETTINGS, r.dir / "vlm.json")
     save(rgb, r.dir / "rgb.png")
     cv2.imwrite(str(r.dir / "depth_mm.png"), np.round(depth * 1000).astype(np.uint16))
 

@@ -9,6 +9,10 @@ import litellm
 from .config import ROOT, VLM_MODEL, VLM_REASONING
 
 PROMPTS = ROOT / "omnimanip" / "prompts"
+SETTINGS = {
+    "model": VLM_MODEL,
+    "reasoning_effort": VLM_REASONING,
+}  # every call's; saved as <run>/vlm.json
 
 
 def query(name, images=(), model=VLM_MODEL, **fields):
