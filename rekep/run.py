@@ -10,8 +10,11 @@ python -m rekep.run --run DIR --from preview                                   #
 
 import argparse
 import base64
+import builtins
+import dis
 import json
 import time
+import types
 from pathlib import Path
 
 import cv2
@@ -185,6 +188,30 @@ def keypoints(d, a):
     )
 
 
+def unloadable(p):
+    """{stage function: names it uses that ReKep's loader (utils.load_functions_from_txt) doesn't give it}. The loader
+    runs each stage{N}_{subgoal,path}_constraints.txt with only np and get_grasping_cost_by_keypoint_idx, so a helper
+    the VLM wrote beside the stage functions (its parser files it apart, e.g. _on_board_constraints.txt) is missing."""
+    given = {"np", "get_grasping_cost_by_keypoint_idx", *dir(builtins)}
+    bad = {}
+    for f in sorted(p.glob("stage*_constraints.txt")):
+        fns = {}
+        exec(f.read_text(), {"np": np}, fns)  # as the loader does; defines only
+        for name, fn in fns.items():
+            codes, used = [fn.__code__], set()
+            while codes:  # the function and any lambda or inner function in it
+                c = codes.pop()
+                used |= {
+                    i.argval
+                    for i in dis.get_instructions(c)
+                    if i.opname in ("LOAD_GLOBAL", "LOAD_NAME")
+                }
+                codes += [k for k in c.co_consts if isinstance(k, types.CodeType)]
+            if used - given:
+                bad[name] = sorted(used - given)
+    return bad
+
+
 def program(d, a):
     """ReKep's constraint generation: its prompt template and parser, our VLM."""
     png = (d / "keypoints.png").read_bytes()
@@ -229,6 +256,12 @@ def program(d, a):
     }
     dump(meta, p / "metadata.json")
     print(json.dumps({k: v for k, v in meta.items() if k != "init_keypoint_positions"}))
+    bad = unloadable(p)
+    if bad:
+        raise RuntimeError(
+            f"program: the stage functions use names ReKep's loader doesn't provide (only np and "
+            f"get_grasping_cost_by_keypoint_idx), so execute would fail: {bad}; see {p / 'output_raw.txt'}"
+        )
 
 
 def preview(d, a):
