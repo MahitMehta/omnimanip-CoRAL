@@ -115,6 +115,8 @@ class Env:
         self.curobo = motion.cli(30)
         self.ik = C.IK(self.q())
         self.reset_joint_pos = self.q()
+        # one iteration's actions go to the arm as one joint path (paper A.2 streams; stops between them are ours)
+        self.pending, self.n_pending = [], 0
 
     # --- perception: tracked keypoints at up to TRACK_HZ, on a thread
     def register_keypoints(self, keypoints):
@@ -222,11 +224,14 @@ class Env:
     def is_grasping(self, candidate_obj=None):
         return self.held is not None and candidate_obj in (None, self.held[0])
 
-    # --- actions (paper A.2): clip to the workspace, interpolate 5 mm / 1 deg, IK from the current joints, run
+    # --- actions (paper A.2): clip to the workspace, interpolate 5 mm / 1 deg, IK from where the previous action
+    # ends; an iteration's actions (main.Main runs action_steps_per_iter, the last of a path `precise`) are sent as
+    # one joint path, so the arm stops once per iteration, before the loop next reads the keypoints and the scene
     def execute_action(self, action, precise=True):
         target = np.asarray(action[:7], float).copy()
         target[:3] = np.clip(target[:3], self.lo, self.hi)
-        q, cur = self.q(), self.get_ee_pose()
+        q = self.pending[-1] if self.pending else self.q()
+        cur = C.ee_pose(q)
         n = get_linear_interpolation_steps(cur, target, STEP_T, STEP_R)
         Q = [q]
         for pose in linear_interpolate_poses(cur, target, max(n, 2))[1:]:
@@ -247,6 +252,23 @@ class Env:
                 if r.position_error > IK_ACCEPT:
                     break
             Q.append(r.cspace_position)
+        self.pending += Q[1:] if self.pending else Q
+        self.n_pending += 1
+        self.step_counter += 1
+        if (
+            precise
+            or self.n_pending >= self.cfg["main"]["action_steps_per_iter"]
+            or action[7]
+            in (self.get_gripper_close_action(), self.get_gripper_open_action())
+        ):
+            self.send_pending()
+        if action[7] == self.get_gripper_close_action():
+            self.close_gripper()
+        elif action[7] == self.get_gripper_open_action():
+            self.open_gripper()
+
+    def send_pending(self):
+        Q, self.pending, self.n_pending = self.pending, [], 0
         if len(Q) > 1:
             rep = self.arm("move", path=np.array(Q), speed=self.speed)
             if "held_drift" in rep:  # the sim's grip diagnostics
@@ -255,11 +277,6 @@ class Env:
                 )
             if not rep["ok"]:
                 raise RuntimeError(f"move failed: {rep}")
-        self.step_counter += 1
-        if action[7] == self.get_gripper_close_action():
-            self.close_gripper()
-        elif action[7] == self.get_gripper_open_action():
-            self.open_gripper()
 
     def close_gripper(self):
         rep = self.arm("gripper", close=True)
