@@ -98,6 +98,7 @@ class Env:
         self.plane, self.sim_mesh = packet["plane"], False
         self.table = C.table(packet)  # filled solid in the SDF
         self.tracking, self.held_on, self.held_kps = tracking, [], np.zeros((0, 3))
+        self.ride_held = True  # False (--track-held): the held object's keypoints from the tracker too
         self.stage_kps = np.zeros(
             (0, 3)
         )  # the keypoints as the current stage began (Main._update_stage)
@@ -160,9 +161,9 @@ class Env:
 
     def get_keypoint_positions(self):
         """Tracked (or, --no-tracking, the planning frame's) keypoints; the held object's ride with the gripper from
-        where they were at the grasp (hidden in its fingers, the tracker would leave them behind)."""
+        where they were as its grasp stage began (hidden in its fingers, the tracker loses them), unless --track-held."""
         K = self.kps.copy()
-        if self.held is not None:
+        if self.held is not None and self.ride_held:
             E = C.mat(self.get_ee_pose())
             K[self.held_on] = self.held_kps @ E[:3, :3].T + E[:3, 3]
         return K
@@ -320,7 +321,7 @@ class Env:
         K = (
             self.get_keypoint_positions()
         )  # the released object's keypoints stay where the gripper left them
-        if self.tracking and self.held is not None:
+        if self.tracking and self.held is not None and self.ride_held:
             self.tracker.place(self.held_on, K[self.held_on])
         self.kps = K
         self.held = None
@@ -530,6 +531,7 @@ def execute(d, a, cfg, packet, masks, kp, proposer):
     )
     env.top_down_deg, env.grasp_extra_depth = a.top_down_deg, a.grasp_extra_depth
     env.sim_mesh = a.sim_mesh_grasps
+    env.ride_held = not a.track_held
 
     def stop(*_):
         raise KeyboardInterrupt

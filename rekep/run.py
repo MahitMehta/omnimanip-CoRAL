@@ -588,6 +588,12 @@ def main():
         help="execute without the point tracker: the planning frame's keypoints, the held object's riding with the gripper",
     )
     ap.add_argument(
+        "--track-held",
+        action="store_true",
+        help="the held object's keypoints from the point tracker too, as the paper (default: they ride with the gripper "
+        "from where they were as its grasp stage began; rekep/DEVIATIONS.md row 10)",
+    )
+    ap.add_argument(
         "--sim-mesh-grasps",
         action="store_true",
         help="SIM ONLY: OmniManip's privileged antipodal grasps on the grasped object's ground-truth mesh instead of AnyGrasp",
@@ -613,6 +619,8 @@ def main():
         "--omni-run", default=None, help="an OmniManip run dir: its captured frame"
     )
     a = ap.parse_args()
+    if a.track_held and a.no_tracking:
+        ap.error("--track-held needs the tracker (not --no-tracking)")
     a.arm = f"tcp://{HOST}:{SIDECARS['rekep_arm']}"
     offline = a.bag or a.sim or a.omni_run
     d = (
