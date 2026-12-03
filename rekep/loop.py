@@ -54,6 +54,10 @@ STEP_T, STEP_R = (
     np.radians(1.0),
 )  # paper A.2: interpolation to each target pose, 5 mm and 1 degree
 TRACK_HZ = 20  # paper A.7
+HELD_TOL, HELD_WAIT = (
+    0.03,
+    1.0,
+)  # --track-held: m from the gripper's prediction; s for a frame at rest
 HELD_CLEAR = 0.02  # m: scene points this close to the held object's points leave the SDF (rekep/DEVIATIONS.md)
 GRASPED_GAP = 0.002  # m: a close that stops wider than this holds something
 IK_STEPS = 300  # damped least-squares steps an action's waypoint may take
@@ -98,7 +102,8 @@ class Env:
         self.plane, self.sim_mesh = packet["plane"], False
         self.table = C.table(packet)  # filled solid in the SDF
         self.tracking, self.held_on, self.held_kps = tracking, [], np.zeros((0, 3))
-        self.ride_held = True  # False (--track-held): the held object's keypoints from the tracker too
+        self.ride_held = True  # False (--track-held): the held object's riding keypoints corrected by the tracker
+        self.still_since = 0.0  # when the arm last came to rest
         self.stage_kps = np.zeros(
             (0, 3)
         )  # the keypoints as the current stage began (Main._update_stage)
@@ -152,7 +157,7 @@ class Env:
                 f = self.arm.frame()
                 robot = self._robot_mask(f, curobo)
                 self.kps, self.last = (
-                    self.tracker.update(f["rgb"], f["depth"], robot),
+                    self.tracker.update(f["rgb"], f["depth"], robot, t0),
                     f,
                 )
             except Exception as e:  # noqa: BLE001 -- a lost frame; the last keypoints stand
@@ -161,11 +166,41 @@ class Env:
 
     def get_keypoint_positions(self):
         """Tracked (or, --no-tracking, the planning frame's) keypoints; the held object's ride with the gripper from
-        where they were as its grasp stage began (hidden in its fingers, the tracker loses them), unless --track-held."""
+        where they were as its grasp stage began (hidden in its fingers, the tracker loses them), with --track-held
+        corrected by the tracker (_held_tracked)."""
         K = self.kps.copy()
-        if self.held is not None and self.ride_held:
+        if self.held is not None:
             E = C.mat(self.get_ee_pose())
             K[self.held_on] = self.held_kps @ E[:3, :3].T + E[:3, 3]
+            if not self.ride_held:
+                K[self.held_on] = self._held_tracked(K[self.held_on], E)
+        return K
+
+    def _held_tracked(self, pred, E):
+        """--track-held: a held keypoint the tracker matched on a frame taken with the arm at rest (waiting up to
+        HELD_WAIT for one), within HELD_TOL of where riding the gripper puts it (pred), is where the tracker saw it, and
+        rides the gripper from there on (a slow slip is followed); the others keep pred, the tracker restarted there
+        (lost in the fingers, it had left them behind or put them on other surfaces)."""
+        t_end = time.time() + HELD_WAIT
+        t, hit, raw = self.tracker.latest()
+        while t < self.still_since and time.time() < t_end:
+            time.sleep(0.02)
+            t, hit, raw = self.tracker.latest()
+        if t < self.still_since:
+            return pred
+        on = np.asarray(self.held_on)
+        ok = hit[on] & (np.linalg.norm(raw[on] - pred, axis=1) <= HELD_TOL)
+        K = np.where(ok[:, None], raw[on], pred)
+        Ei = np.linalg.inv(E)
+        self.held_kps = K @ Ei[:3, :3].T + Ei[:3, 3]
+        self.tracker.place(on[~ok], K[~ok])
+        self.log["events"].append(
+            {
+                "t": time.time(),
+                "held_tracked": on[ok].tolist(),
+                "held_riding": on[~ok].tolist(),
+            }
+        )
         return K
 
     # --- robot state
@@ -293,9 +328,11 @@ class Env:
                 )
             if not rep["ok"]:
                 raise RuntimeError(f"move failed: {rep}")
+            self.still_since = time.time()
 
     def close_gripper(self):
         rep = self.arm("gripper", close=True)
+        self.still_since = time.time()
         self.log["events"].append({"t": time.time(), "close": rep})
         if rep[
             "grasped"
@@ -318,10 +355,11 @@ class Env:
         self.log["events"].append(
             {"t": time.time(), "open": self.arm("gripper", close=False)}
         )
+        self.still_since = time.time()
         K = (
             self.get_keypoint_positions()
         )  # the released object's keypoints stay where the gripper left them
-        if self.tracking and self.held is not None and self.ride_held:
+        if self.tracking and self.held is not None:
             self.tracker.place(self.held_on, K[self.held_on])
         self.kps = K
         self.held = None

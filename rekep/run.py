@@ -590,8 +590,9 @@ def main():
     ap.add_argument(
         "--track-held",
         action="store_true",
-        help="the held object's keypoints from the point tracker too, as the paper (default: they ride with the gripper "
-        "from where they were as its grasp stage began; rekep/DEVIATIONS.md row 10)",
+        help="the held object's keypoints, riding the gripper, corrected by the point tracker where it matches them "
+        "with the arm at rest within 3 cm of the gripper's prediction (default: they only ride with the gripper; "
+        "rekep/DEVIATIONS.md row 10)",
     )
     ap.add_argument(
         "--sim-mesh-grasps",

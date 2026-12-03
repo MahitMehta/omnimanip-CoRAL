@@ -4,8 +4,9 @@ most cosine-similar to it (at least 0.6), outliers rejected by median deviation 
 filter over the last 10 positions. A keypoint only matches points within GATE of its last position (the paper
 searches the whole image; alike parts of other objects, e.g. a cup's handle for a teapot's, pulled keypoints onto
 them), and never the robot's pixels (`robot`: the arm and gripper, as the scene SDF leaves them out), which carried
-keypoints the arm covered away with it. The held object's keypoints are not taken from here (rekep/loop.py: they ride
-with the gripper, hidden in its fingers); on release they restart where the gripper left them (`place`)."""
+keypoints the arm covered away with it. The held object's keypoints ride with the gripper (rekep/loop.py; hidden in
+its fingers, they are lost here), with --track-held corrected by this frame's matches (`latest`) that agree with it; on
+release they restart where the gripper left them (`place`)."""
 
 import threading
 from collections import deque
@@ -50,6 +51,10 @@ class Tracker:
         self.ref = torch.nn.functional.normalize(torch.stack(refs), dim=-1)
         self.hist = deque([np.asarray(keypoints, float)], maxlen=WINDOW)
         self.lock = threading.Lock()
+        self.t, self.hit = (
+            0.0,
+            np.zeros(len(self.hist[0]), bool),
+        )  # the latest frame's time, its matched keypoints
         return self.positions()
 
     def place(self, idx, positions):
@@ -59,10 +64,17 @@ class Tracker:
                 h[idx] = positions
 
     @torch.inference_mode()
-    def update(self, rgb, depth, robot):
+    def update(self, rgb, depth, robot, t):
+        """The frame at time t."""
         F, P = self._features(rgb, depth, robot)
         with self.lock:
+            self.t = t
             return self._match(F, P)
+
+    def latest(self):
+        """The latest frame's time, which keypoints matched on it, and their (unfiltered) positions there."""
+        with self.lock:
+            return self.t, self.hit.copy(), self.hist[-1].copy()
 
     def _match(self, F, P):
         sim = F @ self.ref.T  # pixels x keypoints
@@ -75,9 +87,10 @@ class Tracker:
         sim = sim.masked_fill(far, -torch.inf)
         val, idx = sim.topk(min(TOP, len(F)), dim=0)
         val, idx = val.cpu().numpy(), idx.cpu().numpy()
-        now = self.hist[-1].copy()
+        now, self.hit = self.hist[-1].copy(), np.zeros(sim.shape[1], bool)
         for k in range(sim.shape[1]):
             pts = P[idx[val[:, k] >= MIN_SIM, k]]
+            self.hit[k] = len(pts) > 0
             if len(pts):
                 dev = np.linalg.norm(pts - np.median(pts, 0), axis=1)
                 mdev = np.median(dev)
