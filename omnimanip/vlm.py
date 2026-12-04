@@ -17,7 +17,9 @@ SETTINGS = {
 
 def query(name, images=(), model=VLM_MODEL, **fields):
     """Fill prompts/<name>.txt with fields, send with RGB uint8 images, and enforce
-    prompts/<name>.schema.json as structured output (paper supp. A.2). Returns the parsed JSON."""
+    prompts/<name>.schema.json as structured output (paper supp. A.2); Claude gets only the prompt's own JSON
+    instruction, as it refuses (no output) a strict schema like rrc's, which opens with free-form reasoning.
+    Returns the parsed JSON."""
     content: list[dict] = [
         {"type": "text", "text": (PROMPTS / f"{name}.txt").read_text().format(**fields)}
     ]
@@ -32,14 +34,20 @@ def query(name, images=(), model=VLM_MODEL, **fields):
             }
         )
     schema = json.loads((PROMPTS / f"{name}.schema.json").read_text())
+    strict = {
+        "type": "json_schema",
+        "json_schema": {"name": name, "schema": schema, "strict": True},
+    }
     r = litellm.completion(
         model=model,
         messages=[{"role": "user", "content": content}],
         reasoning_effort=VLM_REASONING,
-        response_format={
-            "type": "json_schema",
-            "json_schema": {"name": name, "schema": schema, "strict": True},
-        },
+        **({} if model.startswith("anthropic/") else {"response_format": strict}),
     )
     assert isinstance(r, litellm.ModelResponse)
-    return json.loads(r.choices[0].message.content or "")
+    text = r.choices[0].message.content
+    if not text:
+        raise RuntimeError(
+            f"{name}: no reply (finish_reason={r.choices[0].finish_reason})"
+        )
+    return json.loads(text.strip().removeprefix("```json").removesuffix("```"))
