@@ -57,7 +57,7 @@ TRACK_HZ = 20  # paper A.7
 HELD_TOL, HELD_WAIT = (
     0.03,
     1.0,
-)  # --track-held: m from the gripper's prediction; s for a frame at rest
+)  # held keypoints corrected by the tracker: m from the gripper's prediction; s for a frame at rest
 HELD_CLEAR = 0.02  # m: scene points this close to the held object's points leave the SDF (rekep/DEVIATIONS.md)
 GRASPED_GAP = 0.002  # m: a close that stops wider than this holds something
 IK_STEPS = 300  # damped least-squares steps an action's waypoint may take
@@ -102,7 +102,7 @@ class Env:
         self.plane, self.sim_mesh = packet["plane"], False
         self.table = C.table(packet)  # filled solid in the SDF
         self.tracking, self.held_on, self.held_kps = tracking, [], np.zeros((0, 3))
-        self.ride_held = True  # False (--track-held): the held object's riding keypoints corrected by the tracker
+        self.ride_held = True  # False: the held object's riding keypoints corrected by the tracker (not --ride-held)
         self.still_since = 0.0  # when the arm last came to rest
         self.stage_kps = np.zeros(
             (0, 3)
@@ -166,8 +166,8 @@ class Env:
 
     def get_keypoint_positions(self):
         """Tracked (or, --no-tracking, the planning frame's) keypoints; the held object's ride with the gripper from
-        where they were as its grasp stage began (hidden in its fingers, the tracker loses them), with --track-held
-        corrected by the tracker (_held_tracked)."""
+        where they were as its grasp stage began (hidden in its fingers, the tracker loses them), corrected by the
+        tracker (_held_tracked) unless --ride-held or --no-tracking."""
         K = self.kps.copy()
         if self.held is not None:
             E = C.mat(self.get_ee_pose())
@@ -177,7 +177,7 @@ class Env:
         return K
 
     def _held_tracked(self, pred, E):
-        """--track-held: a held keypoint the tracker matched on a frame taken with the arm at rest (waiting up to
+        """A held keypoint the tracker matched on a frame taken with the arm at rest (waiting up to
         HELD_WAIT for one), within HELD_TOL of where riding the gripper puts it (pred), is where the tracker saw it, and
         rides the gripper from there on (a slow slip is followed); the others keep pred, the tracker restarted there
         (lost in the fingers, it had left them behind or put them on other surfaces)."""
@@ -609,7 +609,7 @@ def execute(d, a, cfg, packet, masks, kp, proposer):
     )
     env.top_down_deg, env.grasp_extra_depth = a.top_down_deg, a.grasp_extra_depth
     env.sim_mesh = a.sim_mesh_grasps
-    env.ride_held = not a.track_held
+    env.ride_held = a.ride_held or a.no_tracking
 
     def stop(*_):
         raise KeyboardInterrupt

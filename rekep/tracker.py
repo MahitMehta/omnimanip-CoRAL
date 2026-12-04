@@ -5,7 +5,7 @@ filter over the last 10 positions. A keypoint only matches points within GATE of
 searches the whole image; alike parts of other objects, e.g. a cup's handle for a teapot's, pulled keypoints onto
 them), and never the robot's pixels (`robot`: the arm and gripper, as the scene SDF leaves them out), which carried
 keypoints the arm covered away with it. The held object's keypoints ride with the gripper (rekep/loop.py; hidden in
-its fingers, they are lost here), with --track-held corrected by this frame's matches (`latest`) that agree with it; on
+its fingers, they are lost here), unless --ride-held corrected by this frame's matches (`latest`) that agree with it; on
 release they restart where the gripper left them (`place`)."""
 
 import threading
