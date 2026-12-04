@@ -3,6 +3,7 @@ need to run on our robot and frames. base_link plays ReKep's world frame. The en
 frame with the fingertips at its origin (x = approach, as ReKep's grasp cost and grasp_depth assume)."""
 
 import copy
+import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 import cv2
@@ -243,6 +244,13 @@ assert all(a is None or np.allclose(a, [0, 0, 1]) for _, _, a in _CHAIN)
 _O = np.array([O for O, _, _ in _CHAIN])
 _J = np.cumsum([n is not None for _, n, _ in _CHAIN]) - 1
 _J = np.where([n is not None for _, n, _ in _CHAIN], _J, -1)
+# the URDF's joint limits (Lula's IK takes them from ReKep's robot description)
+_LIM = {
+    j.get("name"): [float(lim.attrib[k]) for k in ("lower", "upper")]
+    for j in ET.parse(motion.ROBOT_URDF).getroot().findall("joint")
+    if (lim := j.find("limit")) is not None
+}
+_LO, _HI = np.array([_LIM[n] for n in motion.UR_JOINTS]).T
 
 
 @njit(cache=True)
@@ -288,8 +296,9 @@ def _rotvec(R):
 
 
 @njit(cache=True)
-def _ik(G, q, O, J, n_max, tol_t, tol_r, lam2):
-    """motion.ik's damped least squares, one step per descent; -> (q, descents, converged, position error)."""
+def _ik(G, q, O, J, n_max, tol_t, tol_r, lam2, lo, hi):
+    """motion.ik's damped least squares, one step per descent, each step held within the joint limits [lo, hi] (a
+    pose past them does not converge); -> (q, descents, converged, position error)."""
     n = 0
     while True:
         T, P, A = _fk(q, O, J)
@@ -305,14 +314,17 @@ def _ik(G, q, O, J, n_max, tol_t, tol_r, lam2):
         for j in range(6):
             Jm[:3, j] = _cross(A[j], T[:3, 3] - P[j])
             Jm[3:, j] = A[j]
-        q = q + Jm.T @ np.linalg.solve(Jm @ Jm.T + lam2 * np.eye(6), e)
+        q = np.minimum(
+            np.maximum(q + Jm.T @ np.linalg.solve(Jm @ Jm.T + lam2 * np.eye(6), e), lo),
+            hi,
+        )
         n += 1
 
 
 class IK:
     """ReKep's IKSolver (ik_solver.py: Lula CCD on the Fetch) on our planner URDF: motion.ik's damped least squares
-    and tolerances with the Jacobian from the joint axes, compiled; from initial_joint_pos (q0 when None, as in the
-    solvers' warm-up)."""
+    and tolerances with the Jacobian from the joint axes, compiled, within the URDF's joint limits as Lula; from
+    initial_joint_pos (q0 when None, as in the solvers' warm-up)."""
 
     def __init__(self, q0, tol_t=1e-4, tol_r=1e-3, damping=0.01):
         self.q0, self.tol_t, self.tol_r, self.lam2 = (
@@ -328,7 +340,7 @@ class IK:
             self.q0 if initial_joint_pos is None else initial_joint_pos, float
         )
         q, n, ok, err = _ik(
-            G, q0, _O, _J, max_iterations, self.tol_t, self.tol_r, self.lam2
+            G, q0, _O, _J, max_iterations, self.tol_t, self.tol_r, self.lam2, _LO, _HI
         )
         return SimpleNamespace(
             success=ok, num_descents=n, cspace_position=q, position_error=err
