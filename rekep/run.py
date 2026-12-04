@@ -239,7 +239,7 @@ def carried(d, meta, own_mask=False):
     for g_stage, g in enumerate(meta["grasp_keypoints"], 1):
         if g == -1:
             continue
-        on = [i for i, o in enumerate(obj) if o == obj[g]]
+        on = C.on_object(masks[obj[g]], px)
         carry[g] = on
         rel = [
             s

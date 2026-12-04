@@ -273,6 +273,10 @@ class Env:
 
     # --- objects (rigid groups, rekep/DEVIATIONS.md) and grasping
     def get_object_by_keypoint(self, i):
+        """The keypoint's object; while an object is held, the held one for every keypoint it carries (on_object: its
+        own object may be another mask, e.g. one the held object's mask leaves out)."""
+        if self.held is not None and i in self.held_on:
+            return self.held[0]
         return self.kp_obj[i]
 
     def is_grasping(self, candidate_obj=None):
@@ -342,7 +346,7 @@ class Env:
         ]:  # the grasp keypoint's object, its capture points moved with its keypoints as tracked when the grasp
             # stage began (closing in, the fingers hide them and the tracker drifts them)
             obj = self.kp_obj[self.grasp_keypoint]
-            on = [i for i, o in enumerate(self.kp_obj) if o == obj]
+            on = C.on_object(self.masks[obj], self.pixels)
             P = C.points(self.cap_depth, self.K, self.T)[
                 self.masks[obj] & (self.cap_depth > 0)
             ]

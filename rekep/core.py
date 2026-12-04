@@ -194,6 +194,12 @@ def objects(masks, pixels, max_ratio, groups=None):
     return [object_id(masks, p, max_ratio) for p in pixels]
 
 
+def on_object(mask, pixels):
+    """The keypoints whose pixel (row, col) lies in an object's mask: what a grasp of it carries (rekep/DEVIATIONS.md
+    row 3)."""
+    return [i for i, (r, c) in enumerate(pixels) if mask[r, c]]
+
+
 def points(depth, K, T_base_cam):
     """Per-pixel points in base_link (HxWx3), ReKep's cam_obs 'points'."""
     v, u = np.indices(depth.shape)
