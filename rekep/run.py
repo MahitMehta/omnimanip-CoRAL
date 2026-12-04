@@ -215,9 +215,10 @@ def unloadable(p):
     return bad
 
 
-def carried(d, meta):
+def carried(d, meta, own_mask=False):
     """What each held stage can move, and the constraints it can't satisfy. A grasp carries the keypoints of its
-    keypoint's object (rekep/DEVIATIONS.md row 3: its largest SAM mask), as execute does. A constraint of a stage
+    keypoint's object (rekep/DEVIATIONS.md row 3: its largest SAM mask, or with own_mask the mask it was proposed
+    from), as execute does. A constraint of a stage
     holding it (after the grasp stage, up to its release) that no rigid motion of those keypoints and the gripper
     changes, but that the capture keypoints violate, stays violated whatever the robot does.
     -> ({grasp keypoint: carried keypoints}, [(stage, function, value at capture, carried keypoints)])."""
@@ -225,7 +226,7 @@ def carried(d, meta):
     kp = json.loads((d / "keypoints.json").read_text())
     K0, px = np.array(kp["positions"]), kp["pixels"]
     ratio = C.config(*C.workspace(packet))["keypoint_proposer"]["max_mask_ratio"]
-    obj = [C.object_id(masks, p, ratio) for p in px]
+    obj = C.objects(masks, px, ratio, kp["groups"] if own_mask else None)
     rng = np.random.default_rng(0)
     moves = [  # rigid motions about the grasp keypoint: 5 cm, 30 deg
         (
@@ -316,7 +317,7 @@ def program(d, a):
             f"program: the stage functions use names ReKep's loader doesn't provide (only np and "
             f"get_grasping_cost_by_keypoint_idx), so execute would fail: {bad}; see {p / 'output_raw.txt'}"
         )
-    carry, unmovable = carried(d, meta)
+    carry, unmovable = carried(d, meta, a.own_mask)
     for g, on in carry.items():
         print(f"program: grasping keypoint {g} carries keypoints {on}")
     for s, name, v, on in unmovable:
@@ -435,11 +436,14 @@ def preview(d, a):
                 0,
             ]
             q = ik.solve(C.mat(pose), 100, q).cspace_position
-            state["held"] = C.object_mask(
-                masks,
-                px[meta["grasp_keypoints"][s - 1]],
-                cfg["keypoint_proposer"]["max_mask_ratio"],
-            )
+            state["held"] = masks[
+                C.objects(
+                    masks,
+                    px,
+                    cfg["keypoint_proposer"]["max_mask_ratio"],
+                    kp["groups"] if a.own_mask else None,
+                )[meta["grasp_keypoints"][s - 1]]
+            ]
             held_pts = P[state["held"] & (depth > 0)]
         if is_release:
             state["held"], held_pts = np.zeros_like(rmask), np.zeros((0, 3))
@@ -592,6 +596,18 @@ def main():
         action="store_true",
         help="the held object's keypoints only ride with the gripper (default: corrected by the point tracker where it "
         "matches them with the arm at rest within 3 cm of the gripper's prediction; rekep/DEVIATIONS.md row 10)",
+    )
+    ap.add_argument(
+        "--occlusion-hold",
+        action="store_true",
+        help="execute: a keypoint covered on a frame (on the robot's pixels, or 2 cm or more behind the frame's depth "
+        "there) keeps its position instead of matching what lies near it",
+    )
+    ap.add_argument(
+        "--own-mask",
+        action="store_true",
+        help="a keypoint's object (what a grasp of it carries) is the SAM mask it was proposed from, not the largest "
+        "SAM mask holding its pixel (rekep/DEVIATIONS.md row 3); pass it to program, preview and execute alike",
     )
     ap.add_argument(
         "--sim-mesh-grasps",

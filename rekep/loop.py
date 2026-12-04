@@ -102,6 +102,7 @@ class Env:
         self.plane, self.sim_mesh = packet["plane"], False
         self.table = C.table(packet)  # filled solid in the SDF
         self.tracking, self.held_on, self.held_kps = tracking, [], np.zeros((0, 3))
+        self.groups = None  # --own-mask: keypoints.json's groups (each keypoint's object is its own mask)
         self.ride_held = True  # False: the held object's riding keypoints corrected by the tracker (not --ride-held)
         self.still_since = 0.0  # when the arm last came to rest
         self.stage_kps = np.zeros(
@@ -129,10 +130,12 @@ class Env:
 
     # --- perception: tracked keypoints at up to TRACK_HZ, on a thread
     def register_keypoints(self, keypoints):
-        self.kp_obj = [
-            C.object_id(self.masks, p, self.cfg["keypoint_proposer"]["max_mask_ratio"])
-            for p in self.pixels
-        ]
+        self.kp_obj = C.objects(
+            self.masks,
+            self.pixels,
+            self.cfg["keypoint_proposer"]["max_mask_ratio"],
+            self.groups,
+        )
         f = self.arm.frame()
         if (
             not self.tracking
@@ -610,6 +613,8 @@ def execute(d, a, cfg, packet, masks, kp, proposer):
     env.top_down_deg, env.grasp_extra_depth = a.top_down_deg, a.grasp_extra_depth
     env.sim_mesh = a.sim_mesh_grasps
     env.ride_held = a.ride_held or a.no_tracking
+    env.groups = kp["groups"] if a.own_mask else None
+    env.tracker.hold = a.occlusion_hold
 
     def stop(*_):
         raise KeyboardInterrupt

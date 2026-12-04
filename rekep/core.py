@@ -186,8 +186,12 @@ def object_id(masks, px, max_ratio):
     return int(np.flatnonzero(ok)[np.argmax(area[ok])])
 
 
-def object_mask(masks, px, max_ratio):
-    return masks[object_id(masks, px, max_ratio)]
+def objects(masks, pixels, max_ratio, groups=None):
+    """Each keypoint's object (its rigid group once grasped), an index into masks: with groups (keypoints.json's,
+    --own-mask) the SAM mask it was proposed from, else the largest mask holding its pixel (object_id)."""
+    if groups is not None:
+        return [int(g) for g in groups]
+    return [object_id(masks, p, max_ratio) for p in pixels]
 
 
 def points(depth, K, T_base_cam):

@@ -6,7 +6,10 @@ searches the whole image; alike parts of other objects, e.g. a cup's handle for 
 them), and never the robot's pixels (`robot`: the arm and gripper, as the scene SDF leaves them out), which carried
 keypoints the arm covered away with it. The held object's keypoints ride with the gripper (rekep/loop.py; hidden in
 its fingers, they are lost here), unless --ride-held corrected by this frame's matches (`latest`) that agree with it; on
-release they restart where the gripper left them (`place`)."""
+release they restart where the gripper left them (`place`). With `hold` (--occlusion-hold), a keypoint covered on
+a frame (its last position on the robot's pixels, or HOLD_M or more behind the frame's depth there) is not matched on
+it and keeps its position: one camera, so a covered keypoint otherwise matches what lies near it (box corners onto
+the sponge over them, a spoon's handle onto the box)."""
 
 import threading
 from collections import deque
@@ -18,9 +21,12 @@ from . import core as C
 
 REF_RADIUS, TOP, MIN_SIM, M_DEV, WINDOW = 0.02, 100, 0.6, 2.0, 10  # paper A.7
 GATE = 0.10  # m
+HOLD_M = 0.02  # m: --occlusion-hold, a surface this much nearer the camera than a keypoint covers it
 
 
 class Tracker:
+    hold = False  # --occlusion-hold
+
     def __init__(self, proposer, K, T_base_cam):
         self.kp, self.K, self.T = (
             proposer,
@@ -69,14 +75,30 @@ class Tracker:
         F, P = self._features(rgb, depth, robot)
         with self.lock:
             self.t = t
-            return self._match(F, P)
+            return self._match(F, P, self._covered(depth, robot))
 
     def latest(self):
         """The latest frame's time, which keypoints matched on it, and their (unfiltered) positions there."""
         with self.lock:
             return self.t, self.hit.copy(), self.hist[-1].copy()
 
-    def _match(self, F, P):
+    def _covered(self, depth, robot):
+        """With hold, the keypoints covered on this frame (depth in m): the last position's pixel is the robot's, or
+        has depth HOLD_M or more nearer the camera; else none."""
+        n = len(self.hist[-1])
+        if not self.hold:
+            return np.zeros(n, bool)
+        X = (self.hist[-1] - self.T[:3, 3]) @ self.T[:3, :3]  # camera frame
+        z = np.maximum(X[:, 2], 1e-6)
+        u = np.round(self.K[0, 0] * X[:, 0] / z + self.K[0, 2]).astype(int)
+        v = np.round(self.K[1, 1] * X[:, 1] / z + self.K[1, 2]).astype(int)
+        H, W = depth.shape
+        inside = (X[:, 2] > 0) & (u >= 0) & (u < W) & (v >= 0) & (v < H)
+        u, v = np.clip(u, 0, W - 1), np.clip(v, 0, H - 1)
+        d = depth[v, u]
+        return inside & (robot[v, u] | ((d > 0) & (d <= z - HOLD_M)))
+
+    def _match(self, F, P, covered):
         sim = F @ self.ref.T  # pixels x keypoints
         far = (
             torch.cdist(
@@ -89,6 +111,8 @@ class Tracker:
         val, idx = val.cpu().numpy(), idx.cpu().numpy()
         now, self.hit = self.hist[-1].copy(), np.zeros(sim.shape[1], bool)
         for k in range(sim.shape[1]):
+            if covered[k]:  # keeps its position
+                continue
             pts = P[idx[val[:, k] >= MIN_SIM, k]]
             self.hit[k] = len(pts) > 0
             if len(pts):
