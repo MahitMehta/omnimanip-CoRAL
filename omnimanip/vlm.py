@@ -50,4 +50,13 @@ def query(name, images=(), model=VLM_MODEL, **fields):
         raise RuntimeError(
             f"{name}: no reply (finish_reason={r.choices[0].finish_reason})"
         )
-    return json.loads(text.strip().removeprefix("```json").removesuffix("```"))
+    # without the strict schema (Claude) the JSON may come fenced or with prose around it: the first value in
+    # its ```json fence, else in the reply
+    fence = text.find("```json") + 1
+    starts = [i for i in (text.find("{", fence), text.find("[", fence)) if i >= 0]
+    try:
+        return json.JSONDecoder().raw_decode(text, min(starts, default=0))[0]
+    except json.JSONDecodeError as e:
+        raise RuntimeError(
+            f"{name}: no JSON in the reply ({e}): {text[:500]!r}"
+        ) from None
