@@ -9,7 +9,9 @@ load_dotenv(ROOT / ".env")
 VLM_MODEL = os.getenv(
     "VLM_MODEL", "gemini/gemini-3.7-flash"
 )  # any litellm model id; key read from .env by litellm
-VLM_REASONING = "minimal"  # litellm reasoning_effort for every prompt
+VLM_REASONING = os.getenv(
+    "VLM_REASONING", "minimal"
+)  # litellm reasoning_effort for every prompt (none, minimal, low, medium, high; Claude also xhigh, max)
 HOST = os.getenv(
     "HOST", "100.89.37.109"
 )  # the GPU box running every sidecar (CoRAL, or the isaac workstation)
