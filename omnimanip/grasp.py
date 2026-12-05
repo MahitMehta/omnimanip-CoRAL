@@ -48,6 +48,9 @@ MIN_DEPTH, MAX_OPEN = (
 # Spoon: the stem 1.4 cm from its end (+x end of the mesh, 0.75 cm wide across y, 0.4-0.9 thick along z, the flat face's
 # normal), approached straight down onto the flat face, jaws closing across the stem's width (horizontal pinch),
 # the fingertips 0.25 cm past its centre (1.25 cm went about 1 cm too deep on the robot).
+# Sponge: stands on its short end (12.2 cm tall, 7.3 wide, 2.3 thick; its edges are tilted in the mesh, so the axes are
+# its oriented box's), approached horizontally onto the back face (away from the camera on its source run), jaws closing
+# across the width, 4 cm above centre: at centre the gripper body comes within 1 cm of the table.
 IDEAL_GRASPS = {
     "teapot": {
         "mesh_id": 1793654715,
@@ -64,6 +67,14 @@ IDEAL_GRASPS = {
         "closing": (0.0, 1.0, 0.0),
         "width": 0.01,
         "depth": 0.0025,
+    },
+    "sponge": {
+        "mesh_id": 1796426291,
+        "center": (-0.0054, 0.0396, -0.0024),
+        "approach": (-0.364, -0.093, -0.927),
+        "closing": (-0.922, -0.103, 0.373),
+        "width": 0.075,
+        "depth": 0.0125,
     },
 }
 
