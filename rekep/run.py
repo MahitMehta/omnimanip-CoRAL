@@ -44,6 +44,9 @@ PROMPT = ROOT / "third_party" / "ReKep" / "vlm_query" / "prompt_template.txt"
 # the released template's note on what a constraint may use, and the sentence we add after it (DEVIATIONS row 8)
 USE_NOTE = "- Inside of each function, you may use native Python functions, any NumPy functions, and the provided `get_grasping_cost_by_keypoint_idx` function.\n"
 SELF_CONTAINED = "- Each constraint function must be self-contained: it may not call helper functions or use variables defined outside it (only `np` and `get_grasping_cost_by_keypoint_idx` are available to it), so repeat any shared code inside each function.\n"
+# the template's note on locations no keypoint marks, and the sentence we add after it (DEVIATIONS row 11)
+LOCATION_NOTE = "- If you would like to specify a location not marked by a keypoint, try using multiple keypoints to specify the location (e.g., you may take the mean of multiple keypoints if the desired location is in the center of those keypoints).\n"
+ON_SURFACE = "- Every keypoint lies on a surface the camera sees (an object or the table), never in empty space, even where its mark appears to float (e.g., a mark inside a container's opening is on the far inner wall or rim, not at the opening's center).\n"
 CAPTURE_SRV = ROOT / "ros2_ws" / "src" / "omnimanip_interfaces" / "srv" / "Capture.srv"
 
 
@@ -267,9 +270,13 @@ def program(d, a):
     """ReKep's constraint generation: its prompt template and parser, our VLM."""
     png = (d / "keypoints.png").read_bytes()
     template = PROMPT.read_text()
-    assert template.count(USE_NOTE) == 1, "ReKep's prompt template changed"
-    prompt = template.replace(USE_NOTE, USE_NOTE + SELF_CONTAINED).format(
-        instruction=a.task
+    assert template.count(USE_NOTE) == template.count(LOCATION_NOTE) == 1, (
+        "ReKep's prompt template changed"
+    )
+    prompt = (
+        template.replace(USE_NOTE, USE_NOTE + SELF_CONTAINED)
+        .replace(LOCATION_NOTE, LOCATION_NOTE + ON_SURFACE)
+        .format(instruction=a.task)
     )
     r = litellm.completion(
         model=VLM_MODEL,
