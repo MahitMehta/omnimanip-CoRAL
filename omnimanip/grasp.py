@@ -45,12 +45,22 @@ MIN_DEPTH, MAX_OPEN = (
 # its meta.json id, so a replaced mesh is refused). Teapot: the handle's outer bar (-z end of the mesh, 0.7 cm thick
 # across x, 0.9 along z) at mid height, approached from the back at 45 deg to vertical, jaws closing across it (horizontal
 # pinch). Straight down, the pour points the gripper back at the base and the arm's own forearm runs through the teapot.
+# Spoon: the stem 1.4 cm from its end (+x end of the mesh, 0.75 cm wide across y, 0.4-0.9 thick along z, the flat face's
+# normal), approached straight down onto the flat face, jaws closing across the stem's width (horizontal pinch).
 IDEAL_GRASPS = {
     "teapot": {
         "mesh_id": 1793654715,
         "center": (0.0015, 0.0225, -0.0825),
         "approach": (-0.035, -0.632, 0.775),
         "closing": (1.0, 0.0, 0.0),
+        "width": 0.01,
+        "depth": 0.0125,
+    },
+    "spoon": {
+        "mesh_id": 1796430095,
+        "center": (0.065, 0.007, 0.0),
+        "approach": (0.0, 0.0, -1.0),
+        "closing": (0.0, 1.0, 0.0),
         "width": 0.01,
         "depth": 0.0125,
     },
