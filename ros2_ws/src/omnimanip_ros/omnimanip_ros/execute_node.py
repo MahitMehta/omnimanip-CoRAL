@@ -22,6 +22,13 @@ the gripper at its last measured grasp, others stay at their last pose; both are
 gripper through gripper-control's /gripper/gripper_cmd (GripperCommand). Planning, IK and O9 run on the
 omnimanip.server sidecar (cuRobo behind it); kinematics are the planner's URDF (assets/ur5e_robotiq.urdf).
 
+--ride-held: the held object rides rigidly in the grasp at the grasp's Phi instead of being tracked; the other object
+is still tracked and O9 still re-solved on its updates.
+
+A stage whose first target is within 5 cm / 20 deg of the gripper goes there by a straight tool move (not
+collision-checked), not the planner: from inside the passive object's collision buffer (a spoon held in a mug after a
+place) no goal plans.
+
 --no-tracking: no camera or FoundationPose; the objects stay at their planned poses and the held one moves rigidly
 with the grasp, at the plan's Phi, and the stage solves O9 and plans once, with no re-solves or re-plans. The arm and gripper still move: for an object placed by hand, which track can't
 follow, or for dry runs on the UR driver's mock hardware and gripper-control's mock backend.
@@ -90,6 +97,9 @@ PRE_PLACE = 0.04  # m: place's planned move ends at least this far before the ta
 LIFT = 0.10  # m straight up after closing (DEVIATIONS #33)
 RESOLVE_STOP = 0.02  # m (O10)
 REPLAN_T, REPLAN_R = 0.02, np.radians(5)
+# a stage's first target this close to the gripper is reached by a straight tool move, not the planner: a held object
+# already inside the passive one (a spoon placed in a mug) sits in its collision buffer, where no goal plans
+NEAR_T, NEAR_R = 0.05, np.radians(20)
 IK_ALTERNATIVES = 5  # distinct IK solutions the stage's first plan tries, nearest first, before cuRobo chooses one
 MASK_GROW = 10  # px at 480 rows: held object's mask grown before it leaves the map (depth bleeds past its edge)
 DWELL_S = 2.0  # held at the pour pose
@@ -562,11 +572,10 @@ def run(node, a, log):
     seen = {}  # the held object's last measured Phi (grasp -> object), for when tracking goes stale
 
     def tracked(name):
-        if (
-            a.no_tracking
-        ):  # planned poses; the held object rigid in the grasp (the grasp's Phi)
-            if name == A and held:
-                return ee_cam() @ np.asarray(grasp["phi_grasp_T_obj"], float)
+        if name == A and held and (a.no_tracking or a.ride_held):
+            # rigid in the grasp, at the grasp's Phi
+            return ee_cam() @ np.asarray(grasp["phi_grasp_T_obj"], float)
+        if a.no_tracking:  # planned poses
             return np.asarray(objects[name]["cam_T_can"], float)
         body, fresh, t_frame = node.pose(f"omni_m{objects[name]['mark']}")
         carried = name == A and held
@@ -837,6 +846,15 @@ def run(node, a, log):
                         plan_log = lambda rec, key=key: log[key]["plans"].append(
                             {"it": it, **rec}
                         )
+                        near_t, near_r = delta(approach(T_t, T_p), T_e)
+                        if path is None and near_t <= NEAR_T and near_r <= NEAR_R:
+                            straight(
+                                f"{ACT} (update {it}): {near_t * 100:.1f} cm, {np.degrees(near_r):.0f} deg to the target, no planner",
+                                goal,
+                            )
+                            plan_log({"straight": True, "d_t": near_t, "d_r": near_r})
+                            T_plan = T_t
+                            break
                         if path is None:  # at rest, before the stage's first motion
                             path, why = planned(
                                 f"{ACT} (update {it})",
@@ -987,6 +1005,12 @@ def main():
         "--no-tracking",
         action="store_true",
         help="no FoundationPose: objects at their planned poses, the held one rigid in the grasp; one O9 solve and one plan per stage. The robot still moves",
+    )
+    ap.add_argument(
+        "--ride-held",
+        action="store_true",
+        help="the held object rides rigidly in the grasp at the grasp's Phi instead of being tracked (the other object "
+        "still is): FoundationPose can flip a thin held object it can't see, such as a spoon in a mug",
     )
     ap.add_argument(
         "--distance-cm",
