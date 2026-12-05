@@ -46,7 +46,8 @@ MIN_DEPTH, MAX_OPEN = (
 # across x, 0.9 along z) at mid height, approached from the back at 45 deg to vertical, jaws closing across it (horizontal
 # pinch). Straight down, the pour points the gripper back at the base and the arm's own forearm runs through the teapot.
 # Spoon: the stem 1.4 cm from its end (+x end of the mesh, 0.75 cm wide across y, 0.4-0.9 thick along z, the flat face's
-# normal), approached straight down onto the flat face, jaws closing across the stem's width (horizontal pinch).
+# normal), approached straight down onto the flat face, jaws closing across the stem's width (horizontal pinch),
+# the fingertips 0.25 cm past its centre (1.25 cm went about 1 cm too deep on the robot).
 IDEAL_GRASPS = {
     "teapot": {
         "mesh_id": 1793654715,
@@ -62,7 +63,7 @@ IDEAL_GRASPS = {
         "approach": (0.0, 0.0, -1.0),
         "closing": (0.0, 1.0, 0.0),
         "width": 0.01,
-        "depth": 0.0125,
+        "depth": 0.0025,
     },
 }
 
