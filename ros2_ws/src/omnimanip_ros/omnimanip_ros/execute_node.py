@@ -642,9 +642,11 @@ def run(node, a, log):
 
     def rotation(what, T_ee, p, axis, deg):
         """T_ee turned by deg about the line through p along axis (camera frame), as straight tool moves of at most
-        ROT_STEP_DEG so the tool follows the arc; one gate for the whole turn."""
+        ROT_STEP_DEG so the tool follows the arc; one gate for the whole turn. The turn ends before the first move the
+        straight-move IK refuses (e.g. a wrist singularity: DEVIATIONS #36), with a warning; refused at the first, the
+        stage stops. -> the angle turned (deg)."""
         n = max(1, int(np.ceil(abs(deg) / ROT_STEP_DEG)))
-        Q = [np.asarray(node.joints(), float)]
+        Q, done, why = [np.asarray(node.joints(), float)], n, ""
         for k in range(1, n + 1):
             M = np.eye(4)
             M[:3, :3] = Rotation.from_rotvec(
@@ -653,14 +655,25 @@ def run(node, a, log):
             M[:3, 3] = p - M[:3, :3] @ p
             r = call("line", q=list(Q[-1]), goal=tool0(M @ T_ee))
             if r["path"] is None:
-                raise Stop(f"{what}: move {k}/{n}: {r['reason']}")
+                done, why = k - 1, f"move {k}/{n}: {r['reason']}"
+                break
             Q += list(np.asarray(r["path"], float)[1:])
+        if not done:
+            raise Stop(f"{what}: {why}")
+        turned = deg * done / n
+        if why:
+            print(
+                f"exec: WARNING: {what}: turns {turned:+.0f} of {deg:+.0f} deg, {why}"
+            )
         show(np.array(Q))
         gate(
             a,
-            f"{what}: {deg:+.0f} deg about the interaction axis, {n} straight tool moves",
+            f"{what}: {turned:+.0f} deg about the interaction axis"
+            + (f" (of {deg:+.0f}, cut short)" if why else "")
+            + f", {done} straight tool moves",
         )
         node.send(np.array(Q), a.speed)
+        return turned
 
     # grasp primitive (supp. A.4 (a))
     mesh = objects[A]["final_mesh"]
@@ -958,7 +971,7 @@ def run(node, a, log):
         ):  # about the active's interaction axis, through its point (supp. A.4 (e))
             T_a = tracked(A)
             log[key]["rotate_deg"] = float(c["rotate_deg"])
-            rotation(
+            log[key]["rotate_deg_turned"] = rotation(
                 "rotate",
                 ee_cam(),
                 T_a[:3, :3] @ c["active_point"] + T_a[:3, 3],
