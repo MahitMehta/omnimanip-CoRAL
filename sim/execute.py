@@ -4,6 +4,8 @@ for a planned run (python -m omnimanip.run --sim ... --gt).
   grasp  move to 8 cm in front of the grasp pose, move forward, close (supp. A.4 (a)), lift 10 cm (DEVIATIONS #33)
   pour   move to the O9 target pose (supp. A.4 (f)); hold there
   place  move to v cm in front of the O9 target pose, move to the target, open the gripper (supp. A.4 (b); v = |d|, O10)
+  rotate move to the O9 target pose, then turn the object by the constraint's rotate_deg about its interaction axis
+         through its interaction point, as straight moves of <= 10 deg (supp. A.4 (e); DEVIATIONS #36)
   Both: the target is re-solved on every tracker update, with Phi re-measured from the tracked active pose, until
   the EE is within 2 cm of it (O10), and the path is re-planned when it moves
 
@@ -66,6 +68,7 @@ SETTLE_MM, SETTLE_STEPS = (
 )  # before closing, hold the grasp pose until the EE is this close (step cap)
 MASK_GROW = 5  # px: the held object's mask is grown by this before it is cleared from the map (edge pixels)
 DWELL = 40  # control steps held at the pour pose
+ROT_STEP_DEG = 10.0  # rotate's arc as straight moves this far apart (as execute_node)
 SITE = "gripper0_right_grip_site"  # robosuite: x = closing, z = approach
 GRASP_R_SITE = np.array(
     [[0.0, 0, 1], [1, 0, 0], [0, 1, 0]]
@@ -446,6 +449,22 @@ if (
     log[ACT]["forward"] = all(go(T, GRIPPER_CLOSE) for T in line(ee_cam(), T_t))
     slip = None
     tracker.hold(arm.q(), GRIPPER_OPEN, DWELL, on_step=on_step)
+if (
+    ACT == "rotate" and "failed" not in log[ACT]
+):  # about the active's interaction axis, through its point (supp. A.4 (e))
+    Ta, T0, deg = tracked(A)[0], ee_cam(), float(c["rotate_deg"])
+    p, axis = Ta[:3, :3] @ c["active_point"] + Ta[:3, 3], Ta[:3, :3] @ c["active_axis"]
+    n, Ts = max(1, int(np.ceil(abs(deg) / ROT_STEP_DEG))), [T0]
+    for k in range(1, n + 1):
+        M = np.eye(4)
+        M[:3, :3] = Rotation.from_rotvec(
+            np.radians(deg) * k / n * axis / np.linalg.norm(axis)
+        ).as_matrix()
+        M[:3, 3] = p - M[:3, :3] @ p
+        Ts.append(M @ T0)
+    log[ACT]["rotate"] = all(
+        go(T, GRIPPER_CLOSE) for T0_, T1_ in zip(Ts, Ts[1:]) for T in line(T0_, T1_)
+    )
 tracker.hold(
     arm.q(), GRIPPER_OPEN if ACT == "place" else GRIPPER_CLOSE, DWELL, on_step=on_step
 )

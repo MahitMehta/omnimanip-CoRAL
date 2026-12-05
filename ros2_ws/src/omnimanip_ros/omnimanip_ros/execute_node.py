@@ -6,6 +6,9 @@ O10) for a run_task run: the hardware counterpart of sim/execute.py, same primit
   pour   cuRobo move to the O9 target pose carrying the object; hold
   place  cuRobo move to max(v, 4 cm) in front of the target along the passive axis (v = |d|), straight to the target,
          open
+  rotate cuRobo move to the O9 target pose carrying the object, then turn it by the constraint's rotate_deg about its
+         interaction axis through its interaction point, as straight tool moves of <= 10 deg (supp. A.4 (e);
+         DEVIATIONS #36)
   The planned path goes to the controller as one goal, and the target is re-solved on every tracker update while the
   arm moves (Phi re-measured from the tracked active pose and the joints at its frame's arrival) until the EE is within
   2 cm of it. When the target moves 2 cm / 5 deg from the plan's, a replan is tried without stopping; if it can be
@@ -88,6 +91,7 @@ REPLAN_T, REPLAN_R = 0.02, np.radians(5)
 IK_ALTERNATIVES = 5  # distinct IK solutions the stage's first plan tries, nearest first, before cuRobo chooses one
 MASK_GROW = 10  # px at 480 rows: held object's mask grown before it leaves the map (depth bleeds past its edge)
 DWELL_S = 2.0  # held at the pour pose
+ROT_STEP_DEG = 10.0  # rotate's arc as straight tool moves this far apart (chord 0.4 mm off the arc at 10 cm)
 OPEN_GAP, CLOSE_GAP = (
     0.085,
     0.0,
@@ -507,7 +511,9 @@ def run(node, a, log):
     if stage is None:
         raise Stop("RRC accepted no constraint in this run: nothing to execute")
     grasp = json.loads((run / "grasp" / "grasp.json").read_text())[0]
-    used = grasp.get("planner", "curobo")  # run_task's reach check (runs before --planner: cuRobo)
+    used = grasp.get(
+        "planner", "curobo"
+    )  # run_task's reach check (runs before --planner: cuRobo)
     if a.planner is None:
         a.planner = used
     elif a.planner != used:
@@ -628,6 +634,28 @@ def run(node, a, log):
         show(Q)
         gate(a, f"{what}: straight tool move{gripper_note}")
         node.send(Q, a.speed)
+
+    def rotation(what, T_ee, p, axis, deg):
+        """T_ee turned by deg about the line through p along axis (camera frame), as straight tool moves of at most
+        ROT_STEP_DEG so the tool follows the arc; one gate for the whole turn."""
+        n = max(1, int(np.ceil(abs(deg) / ROT_STEP_DEG)))
+        Q = [np.asarray(node.joints(), float)]
+        for k in range(1, n + 1):
+            M = np.eye(4)
+            M[:3, :3] = Rotation.from_rotvec(
+                np.radians(deg) * k / n * axis / np.linalg.norm(axis)
+            ).as_matrix()
+            M[:3, 3] = p - M[:3, :3] @ p
+            r = call("line", q=list(Q[-1]), goal=tool0(M @ T_ee))
+            if r["path"] is None:
+                raise Stop(f"{what}: move {k}/{n}: {r['reason']}")
+            Q += list(np.asarray(r["path"], float)[1:])
+        show(np.array(Q))
+        gate(
+            a,
+            f"{what}: {deg:+.0f} deg about the interaction axis, {n} straight tool moves",
+        )
+        node.send(np.array(Q), a.speed)
 
     # grasp primitive (supp. A.4 (a))
     mesh = objects[A]["final_mesh"]
@@ -882,6 +910,18 @@ def run(node, a, log):
         straight("place", tool0(T_t))
         gate(a, "open the gripper (release)")
         log[ACT]["release"] = node.gripper(OPEN_GAP, a.effort)
+    elif (
+        ACT == "rotate"
+    ):  # about the active's interaction axis, through its point (supp. A.4 (e))
+        T_a = tracked(A)
+        log[ACT]["rotate_deg"] = float(c["rotate_deg"])
+        rotation(
+            "rotate",
+            ee_cam(),
+            T_a[:3, :3] @ c["active_point"] + T_a[:3, 3],
+            T_a[:3, :3] @ c["active_axis"],
+            float(c["rotate_deg"]),
+        )
     else:
         time.sleep(DWELL_S)
     T_a, T_p = tracked(A), tracked(Pv)

@@ -92,11 +92,19 @@ def plan(K_list, bg, K, mesh_a, T_a, mesh_p, T_p, fields, M=6):
         )
         print(  # as each verdict arrives (the images are written once the loop ends)
             f"{fields['action']} check {len(trace) - 1}: C({c['rank']}) -> {rep['Reasonable']},"
-            f" value {rep['interaction_value']} cm |",
+            f" value {rep['interaction_value']} {'deg' if fields['action'] == 'rotate' else 'cm'} |",
             rep["Think Step By Step"][:160],
             flush=True,
         )
-        c = {**c, "distance_m": float(rep["interaction_value"]) / 100}
+        v = float(rep["interaction_value"])
+        c = {
+            **c,
+            **(
+                {"rotate_deg": v}
+                if fields["action"] == "rotate"
+                else {"distance_m": v / 100}
+            ),
+        }
         if rep["Reasonable"] == "success":
             return {**c, "cam_T_active_target": C.solve_active_pose(c, T_a, T_p)}, trace
         if rep["Reasonable"] == "refine" and not refine:
