@@ -178,6 +178,7 @@ def constraint_of(c: Constraint) -> dict:
         "passive_point": xyz(c.passive_point),
         "passive_axis": xyz(c.passive_axis),
         "distance_m": float(c.distance_m),
+        "rotate_deg": float(c.rotate_deg),
     }
 
 
@@ -189,4 +190,5 @@ def constraint_msg(c: dict) -> Constraint:
         passive_point=point(c["passive_point"]),
         passive_axis=vector(c["passive_axis"]),
         distance_m=float(c["distance_m"]),
+        rotate_deg=float(c.get("rotate_deg", 0.0)),
     )

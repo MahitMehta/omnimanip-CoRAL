@@ -3,7 +3,9 @@
 C = {O_active, O_passive, d, theta}. Following the paper's artefacts (DEVIATIONS #20) there is no constraint
 prompt: theta is always "aligned" (Fig. 2), the ordered list K_i follows the active object's direction ranking
 (each paired with the passive object's top direction), and the signed distance d is RRC's "interaction_value"
-(supp. A.4: "v is the distance predicted by VLM"), 0 until RRC sets it. Points/axes are canonical-frame.
+(supp. A.4: "v is the distance predicted by VLM"), 0 until RRC sets it; in a rotate stage RRC's value is instead
+rotate_deg, A.4 (e)'s "rotate v degrees along the interaction vector", and d stays 0 (DEVIATIONS #36).
+Points/axes are canonical-frame.
 """
 
 import numpy as np
@@ -19,6 +21,7 @@ def candidates(active_point, active_dirs, passive_point, passive_dir):
             "passive_point": np.asarray(passive_point, float),
             "passive_axis": np.asarray(passive_dir, float),
             "distance_m": 0.0,
+            "rotate_deg": 0.0,
         }
         for k, v in enumerate(active_dirs)
     ]

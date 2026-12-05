@@ -6,3 +6,4 @@ geometry_msgs/Vector3 active_axis
 geometry_msgs/Point passive_point
 geometry_msgs/Vector3 passive_axis
 float64 distance_m              # d, 0 until RRC sets it
+float64 rotate_deg              # a rotate stage's angle about the active axis (RRC's value there; d stays 0)
