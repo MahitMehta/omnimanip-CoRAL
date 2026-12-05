@@ -55,7 +55,7 @@ STEP_T, STEP_R = (
 )  # paper A.2: interpolation to each target pose, 5 mm and 1 degree
 TRACK_HZ = 20  # paper A.7
 HELD_TOL, HELD_WAIT = (
-    0.03,
+    0.05,
     1.0,
 )  # held keypoints corrected by the tracker: m from the gripper's prediction; s for a frame at rest
 HELD_CLEAR = 0.02  # m: scene points this close to the held object's points leave the SDF (rekep/DEVIATIONS.md)

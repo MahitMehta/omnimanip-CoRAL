@@ -602,7 +602,7 @@ def main():
         "--ride-held",
         action="store_true",
         help="the held object's keypoints only ride with the gripper (default: corrected by the point tracker where it "
-        "matches them with the arm at rest within 3 cm of the gripper's prediction; rekep/DEVIATIONS.md row 10)",
+        "matches them with the arm at rest within 5 cm of the gripper's prediction; rekep/DEVIATIONS.md row 10)",
     )
     ap.add_argument(
         "--occlusion-hold",
