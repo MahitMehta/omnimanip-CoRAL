@@ -5,14 +5,35 @@ import json
 
 import cv2
 import litellm
+from litellm.exceptions import APIConnectionError, InternalServerError, Timeout
 
 from .config import ROOT, VLM_MODEL, VLM_REASONING
 
 PROMPTS = ROOT / "omnimanip" / "prompts"
+# s per attempt: a stalled API call otherwise held a sidecar worker forever
+TIMEOUT_S = 60
+ATTEMPTS = 2  # the first and one retry
 SETTINGS = {
     "model": VLM_MODEL,
     "reasoning_effort": VLM_REASONING,
 }  # every call's; saved as <run>/vlm.json
+
+
+def _complete(name, **kw):
+    """litellm.completion with a TIMEOUT_S limit, tried ATTEMPTS times on a timeout or connection/server error."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return litellm.completion(timeout=TIMEOUT_S, **kw)
+        except (Timeout, APIConnectionError, InternalServerError) as e:
+            if attempt == ATTEMPTS:
+                raise RuntimeError(
+                    f"{name}: no VLM reply in {ATTEMPTS} attempts of {TIMEOUT_S} s: {e}"
+                ) from e
+            print(
+                f"WARNING {name}: VLM attempt {attempt} failed ({type(e).__name__}), retrying",
+                flush=True,
+            )
+    raise AssertionError("unreachable")
 
 
 def query(name, images=(), model=VLM_MODEL, **fields):
@@ -38,7 +59,8 @@ def query(name, images=(), model=VLM_MODEL, **fields):
         "type": "json_schema",
         "json_schema": {"name": name, "schema": schema, "strict": True},
     }
-    r = litellm.completion(
+    r = _complete(
+        name,
         model=model,
         messages=[{"role": "user", "content": content}],
         reasoning_effort=VLM_REASONING,
