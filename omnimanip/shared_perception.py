@@ -389,13 +389,13 @@ def register(
     """run_scene step 3 for one mark: TRELLIS.2 canonical GLB -> Any6D metric final_mesh -> FoundationPose
     register on it with the re-rank + Orient Anything yaw decision (decide=False: the scorer's pick, as
     run_scene --no-decide). Copies final_mesh locally. With cache_name (and the table plane): the object's cached
-    mesh when it matches (mesh_cache), else generated and cached if it has no entry yet. low_res: generate with
+    mesh when it has one and it fits the mask (mesh_cache), else generated and cached if it has no entry yet. low_res: generate with
     LOW_RES_TRELLIS (cached the same way).
     -> record {cam_T_obj, fp_scorer, final_mesh (local path), decision, any6d, trellis2, mesh_cache}."""
     k, out_dir = key(mark_id), Path(out_dir)
     missed = None  # why the cached mesh wasn't used: the record's mesh_cache.why
     if cache_name:
-        d, why = mesh_cache.lookup(cache_name, depth, K, mask > 0, plane)
+        d, why = mesh_cache.lookup(cache_name)
         print(f"[mesh cache] {why}", flush=True)
         missed = why
         if d is not None:
