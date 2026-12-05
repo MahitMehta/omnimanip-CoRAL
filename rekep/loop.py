@@ -62,6 +62,8 @@ HELD_CLEAR = 0.02  # m: scene points this close to the held object's points leav
 GRASPED_GAP = 0.002  # m: a close that stops wider than this holds something
 IK_STEPS = 300  # damped least-squares steps an action's waypoint may take
 IK_ACCEPT = 0.01  # m: an unconverged waypoint closer than this is still taken
+IK_ACCEPT_ROT = np.radians(5.0)  # rad: ... and turned less than this from its target
+IK_JUMP = 0.2  # rad: most a joint may move between two waypoints (5 mm / 1 deg apart); more stops the path
 
 
 class Arm:
@@ -294,20 +296,31 @@ class Env:
         Q = [q]
         for pose in linear_interpolate_poses(cur, target, max(n, 2))[1:]:
             r = self.ik.solve(C.mat(pose), IK_STEPS, Q[-1])
+            rot = (
+                Rotation.from_quat(C.ee_pose(r.cspace_position)[3:])
+                * Rotation.from_quat(pose[3:]).inv()
+            ).magnitude()
+            jump = np.abs(r.cspace_position - Q[-1]).max()
             if (
-                not r.success
-            ):  # best effort, as ReKep's PyBullet IK; a far miss stops the path here
+                not r.success or jump > IK_JUMP
+            ):  # best effort, as ReKep's PyBullet IK; a far miss, a wrong turn or a joint jump stops the path here
                 self.log["events"].append(
                     {
                         "t": time.time(),
                         "ik_failed_at": pose.tolist(),
                         "pos_err_m": r.position_error,
+                        "rot_err_deg": float(np.degrees(rot)),
+                        "jump_rad": float(jump),
                         "target": target.tolist(),
                         "steps_done": len(Q) - 1,
                         "steps": n,
                     }
                 )
-                if r.position_error > IK_ACCEPT:
+                if (
+                    r.position_error > IK_ACCEPT
+                    or rot > IK_ACCEPT_ROT
+                    or jump > IK_JUMP
+                ):
                     break
             Q.append(r.cspace_position)
         self.pending += Q[1:] if self.pending else Q
@@ -328,6 +341,9 @@ class Env:
     def send_pending(self):
         Q, self.pending, self.n_pending = self.pending, [], 0
         if len(Q) > 1:
+            self.log["events"].append(
+                {"t": time.time(), "sent_q": np.round(Q, 4).tolist()}
+            )
             rep = self.arm("move", path=np.array(Q), speed=self.speed)
             if "held_drift" in rep:  # the sim's grip diagnostics
                 self.log["events"].append(
