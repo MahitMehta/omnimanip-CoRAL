@@ -9,6 +9,8 @@ The run directory must be visible at the same path to this node and to omnimanip
 
 Every successful service reply is saved in <run>/calls/ in call order; --resume replays them, so the run picks up
 at the calls that failed or never ran (same capture, same plan). Resume with the flags the run started with.
+At the end it prints the one-line command to execute the run; on a failure or Ctrl-C, the one to resume it with
+the same flags.
 
 --grasps-only stops after stage 15 for the plan's grasp targets (capture, marks, partition, their registration and
 grasp dots, select_grasp), publishes the result latched and stays up until Ctrl-C. Frame = the capture's camera:
@@ -647,6 +649,32 @@ def run(
     _dump(results, run / "targetpose" / "targetpose.json")
 
 
+def _cmd(line):
+    """line as a one-line command for the host shell, run in this container."""
+    return f"docker exec -it OmniManipROS bash -c 'umask 0 && source install/setup.bash && {line}'"
+
+
+def _resume(a, out):
+    """The run_task command that continues this run with the same options."""
+    task = a.task.replace('"', '\\"').replace("'", "'\\''")  # inside "..." inside bash -c '...'
+    flags = [f'--task "{task}"', f"--resume {out}"]
+    flags += [
+        f
+        for f, on in (
+            ("--no-decide", a.no_decide),
+            ("--mesh-cache", a.mesh_cache and not a.low_res_mesh),
+            ("--low-res-mesh", a.low_res_mesh),
+            ("--ideal-grasp", a.ideal_grasp),
+            ("--grasps-only", a.grasps_only),
+            (f"--top-down-deg {a.top_down_deg:g}", a.top_down_deg > 0),
+            (f"--planner {a.planner}", a.planner != "curobo"),
+            (f"--scaffold {a.scaffold}", a.scaffold != 8),
+        )
+        if on
+    ]
+    return _cmd("ros2 run omnimanip_ros run_task " + " ".join(flags))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
@@ -744,8 +772,15 @@ def main():
                 "grasps latched on /omnimanip/grasps/*; Ctrl-C to exit"
             )
             threading.Event().wait()
+        print(
+            f"\nplanned. To execute (moves the arm):\n{_cmd(f'ros2 run omnimanip_ros execute --run {out}')}\n",
+            flush=True,
+        )
     except KeyboardInterrupt:
-        pass
+        print(f"\nstopped. To resume:\n{_resume(a, out)}\n", flush=True)
+    except Exception:
+        print(f"\nfailed. To resume:\n{_resume(a, out)}\n", flush=True)
+        raise
     finally:
         ex.shutdown()
         rclpy.try_shutdown()

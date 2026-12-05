@@ -5,10 +5,12 @@ O10) for a run_task run: the hardware counterpart of sim/execute.py, same primit
          10 cm up (DEVIATIONS #33)
   pour   cuRobo move to the O9 target pose carrying the object; hold
   place  cuRobo move to max(v, 4 cm) in front of the target along the passive axis (v = |d|), straight to the target,
-         open
+         open (only on the last stage: before another stage it keeps hold; DEVIATIONS #37)
   rotate cuRobo move to the O9 target pose carrying the object, then turn it by the constraint's rotate_deg about its
          interaction axis through its interaction point, as straight tool moves of <= 10 deg (supp. A.4 (e);
          DEVIATIONS #36)
+  One grasp, then every RRC-accepted stage in order with the object held (each stage's active object must be the
+  grasped one).
   The planned path goes to the controller as one goal, and the target is re-solved on every tracker update while the
   arm moves (Phi re-measured from the tracked active pose and the joints at its frame's arrival) until the EE is within
   2 cm of it. When the target moves 2 cm / 5 deg from the plan's, a replan is tried without stopping; if it can be
@@ -500,16 +502,17 @@ def gate(a, what, first=True):
 def run(node, a, log):
     run = Path(a.run)
     objects = json.loads((run / "objects.json").read_text())
-    stage = next(
-        (
-            s
-            for s in json.loads((run / "rrc" / "rrc.json").read_text())
-            if s["accepted"]
-        ),
-        None,
-    )
-    if stage is None:
+    stages = [
+        s for s in json.loads((run / "rrc" / "rrc.json").read_text()) if s["accepted"]
+    ]
+    if not stages:
         raise Stop("RRC accepted no constraint in this run: nothing to execute")
+    A = stages[0]["active"]  # grasped once and held through every stage
+    for s in stages[1:]:
+        if s["active"] != A:
+            raise Stop(
+                f"stage {s['action']} acts with {s['active']}, but the gripper holds {A} throughout"
+            )
     grasp = json.loads((run / "grasp" / "grasp.json").read_text())[0]
     used = grasp.get(
         "planner", "curobo"
@@ -523,13 +526,6 @@ def run(node, a, log):
     log["planner"] = {"execute": a.planner, "run_task": used}
     print(f"exec: planner {a.planner}")
     packet = json.loads((run / "packet.json").read_text())
-    c = {
-        k: np.asarray(v) if isinstance(v, list) else v
-        for k, v in stage["accepted"].items()
-    }
-    A, Pv, ACT = stage["active"], stage["passive"], stage["action"]
-    if a.distance_cm is not None:
-        c["distance_m"] = a.distance_cm / 100
     B_C = np.asarray(packet["t_base_cam"]["T"], float)
     C_B, K = np.linalg.inv(B_C), np.asarray(packet["K"], float)
     jn = packet["joints"]["names"]
@@ -697,7 +693,7 @@ def run(node, a, log):
     T_up[:3, 3] += LIFT * C_B[:3, 2]  # base +z in the camera frame
     straight("lift", tool0(T_up))
 
-    # the stage's primitive, closed loop; the held object leaves the map and rides on tool0 as spheres
+    # each stage's primitive, closed loop; the held object leaves the map and rides on tool0 as spheres
     grow = round(MASK_GROW * masks[A].shape[0] / 480)
     grown = (
         cv2.dilate(masks[A].astype(np.uint8), np.ones((2 * grow + 1,) * 2, np.uint8))
@@ -724,214 +720,243 @@ def run(node, a, log):
             )
         return T
 
-    T_t, T_plan, solving, path, motion = None, np.eye(4), True, None, None
-    T_start, t_stage, it = (
-        ee_cam(),
-        time.time(),
-        0,
-    )  # O9's path cost is measured from the stage's start pose
-    log[ACT] = {"map_s": map_s, "updates": [], "plans": [], "stops": []}
+    # every accepted stage in order, the object held throughout
+    for k, stage in enumerate(stages):
+        c = {
+            k_: np.asarray(v) if isinstance(v, list) else v
+            for k_, v in stage["accepted"].items()
+        }
+        Pv, ACT = stage["passive"], stage["action"]
+        if a.distance_cm is not None:
+            c["distance_m"] = a.distance_cm / 100
+        print(f"exec: stage {k + 1} of {len(stages)}: {ACT} {A} -> {Pv}")
+        T_t, T_plan, solving, path, motion = None, np.eye(4), True, None, None
+        T_start, t_stage, it = (
+            ee_cam(),
+            time.time(),
+            0,
+        )  # O9's path cost is measured from the stage's start pose
+        key = (
+            ACT if ACT not in log else f"{ACT}_{k}"
+        )  # a second stage of the same action
+        log[key] = {
+            **({"map_s": map_s} if k == 0 else {}),
+            "updates": [],
+            "plans": [],
+            "stops": [],
+        }
 
-    def rest_of_path():
-        """From the current joints along `path`, past its nearest waypoint."""
-        q = node.joints()
-        j = int(np.argmin(np.abs(path - q).max(1)))
-        return np.vstack([q, path[min(j + 1, len(path) - 1) :]])
+        def rest_of_path(path):
+            """From the current joints along `path`, past its nearest waypoint."""
+            q = node.joints()
+            j = int(np.argmin(np.abs(path - q).max(1)))
+            return np.vstack([q, path[min(j + 1, len(path) - 1) :]])
 
-    try:
-        while True:
-            if solving:
-                t0 = time.time()
-                _, T_p = tracked(A), tracked(Pv)
-                T_e = ee_cam()
-                phi = seen.get("phi", np.asarray(grasp["phi_grasp_T_obj"], float))
-                tracked_s = time.time() - t0
-                t0 = time.time()
-                r = call(
-                    "targetpose",
-                    depth=depth0,
-                    K=K,
-                    obstacle_exclude=exclude,
-                    constraint=c,
-                    phi=phi,
-                    cam_T_ee_start=T_start,
-                    cam_T_passive=T_p,
-                    width=grasp["width"],
-                    active={
-                        "mesh_path": mesh,
-                        "R": Rc[A],
-                    },  # O9's L_collision: held and passive objects
-                    passive={"mesh_path": objects[Pv]["final_mesh"], "R": Rc[Pv]},
-                    x0=T_t,
-                    overlay=False,
-                )
-                T_t = np.asarray(r["cam_T_ee_target"], float)
-                solve_s = time.time() - t0
-                accepted = bool(r["accepted"])
-                # no tracking: nothing new to re-solve from, so one solve and one plan
-                solving = not a.no_tracking and (
-                    not accepted
-                    or np.linalg.norm(T_t[:3, 3] - T_e[:3, 3]) > RESOLVE_STOP
-                )
-                phi0 = phi if it == 0 else phi0
-                d_t, d_r = delta(T_t, T_plan)
-                moved = accepted and (path is None or d_t > REPLAN_T or d_r > REPLAN_R)
-                log[ACT]["updates"].append(
-                    {
-                        "it": it,
-                        "t": t0
-                        - t_stage,  # s since the stage began, at this solve's start
-                        "moving": motion is not None and not motion[1].done(),
-                        "ok": accepted,
-                        **{k_: float(v) for k_, v in r["terms"].items()},
-                        # what drives re-plans: the target's move from the current plan's target, and Phi's drift
-                        # from the stage's first measurement (cm, deg)
-                        "target_vs_plan": None
-                        if path is None
-                        else [d_t * 100, np.degrees(d_r)],
-                        "phi_vs_first": [
-                            x * f
-                            for x, f in zip(delta(phi, phi0), (100, np.degrees(1)))
-                        ],
-                        "replan": bool(moved),
-                        "tracked_s": tracked_s,  # poses and FK, sidecar round trips included
-                        "solve_s": solve_s,  # O9 re-solve on the sidecar, round trip
-                        "phi": phi.tolist(),
-                        "cam_T_passive": T_p.tolist(),
-                        "target": T_t.tolist(),
-                    }
-                )
-                if (
-                    not accepted
-                ):  # O9 report failure: never move to it; a running path carries on
-                    rho = float(r["terms"]["constraint"])
-                    print(f"exec: update {it}: O9 solve rejected, rho {rho:.3f}")
-                    if path is None:
-                        raise Stop(
-                            f"O9 rejected the first solve (rho {rho:.3f}); see the last update in exec.json"
-                        )
-                    T_t = T_plan
-                if moved:
-                    T_body = (
-                        TG @ phi
-                    )  # the mesh is in the body frame: canonical -> body
-                    T_body[:3, :3] = T_body[:3, :3] @ Rc[A].T
-                    carry = {"mesh_path": mesh, "tool0_T_obj": T_body}
-                    goal = tool0(approach(T_t, T_p))
-                    plan_log = lambda rec: log[ACT]["plans"].append({"it": it, **rec})
-                    if path is None:  # at rest, before the stage's first motion
-                        path, why = planned(
-                            f"{ACT} (update {it})",
-                            goal,
-                            True,
-                            alternatives=IK_ALTERNATIVES,
-                            fallback=True,
-                            held=carry,
-                            q_goal_ref=list(node.joints()),
-                        )
-                        plan_log(
-                            {
-                                "success": path is not None,
-                                "reason": why,
-                                "plan_s": timing["plan_s"],
-                                "failures": timing["failures"],
-                                "fallback": timing["fallback"],
-                            }
-                        )
+        try:
+            while True:
+                if solving:
+                    t0 = time.time()
+                    _, T_p = tracked(A), tracked(Pv)
+                    T_e = ee_cam()
+                    phi = seen.get("phi", np.asarray(grasp["phi_grasp_T_obj"], float))
+                    tracked_s = time.time() - t0
+                    t0 = time.time()
+                    r = call(
+                        "targetpose",
+                        depth=depth0,
+                        K=K,
+                        obstacle_exclude=exclude,
+                        constraint=c,
+                        phi=phi,
+                        cam_T_ee_start=T_start,
+                        cam_T_passive=T_p,
+                        width=grasp["width"],
+                        active={
+                            "mesh_path": mesh,
+                            "R": Rc[A],
+                        },  # O9's L_collision: held and passive objects
+                        passive={"mesh_path": objects[Pv]["final_mesh"], "R": Rc[Pv]},
+                        x0=T_t,
+                        overlay=False,
+                    )
+                    T_t = np.asarray(r["cam_T_ee_target"], float)
+                    solve_s = time.time() - t0
+                    accepted = bool(r["accepted"])
+                    # no tracking: nothing new to re-solve from, so one solve and one plan
+                    solving = not a.no_tracking and (
+                        not accepted
+                        or np.linalg.norm(T_t[:3, 3] - T_e[:3, 3]) > RESOLVE_STOP
+                    )
+                    phi0 = phi if it == 0 else phi0
+                    d_t, d_r = delta(T_t, T_plan)
+                    moved = accepted and (
+                        path is None or d_t > REPLAN_T or d_r > REPLAN_R
+                    )
+                    log[key]["updates"].append(
+                        {
+                            "it": it,
+                            "t": t0
+                            - t_stage,  # s since the stage began, at this solve's start
+                            "moving": motion is not None and not motion[1].done(),
+                            "ok": accepted,
+                            **{k_: float(v) for k_, v in r["terms"].items()},
+                            # what drives re-plans: the target's move from the current plan's target, and Phi's drift
+                            # from the stage's first measurement (cm, deg)
+                            "target_vs_plan": None
+                            if path is None
+                            else [d_t * 100, np.degrees(d_r)],
+                            "phi_vs_first": [
+                                x * f
+                                for x, f in zip(delta(phi, phi0), (100, np.degrees(1)))
+                            ],
+                            "replan": bool(moved),
+                            "tracked_s": tracked_s,  # poses and FK, sidecar round trips included
+                            "solve_s": solve_s,  # O9 re-solve on the sidecar, round trip
+                            "phi": phi.tolist(),
+                            "cam_T_passive": T_p.tolist(),
+                            "target": T_t.tolist(),
+                        }
+                    )
+                    if (
+                        not accepted
+                    ):  # O9 report failure: never move to it; a running path carries on
+                        rho = float(r["terms"]["constraint"])
+                        print(f"exec: update {it}: O9 solve rejected, rho {rho:.3f}")
                         if path is None:
-                            raise Stop(f"no plan at update {it}: {why}")
-                        T_plan = T_t
-                        motion = node.start(path, a.speed)
-                    else:
-                        ref = list(path[-1])  # stay on the previous plan's IK branch
-                        # first from where the arm is now, still moving: if this fails the arm is not interrupted
-                        t0 = time.time()
-                        trial = call(
-                            "plan",
-                            q=list(node.joints()),
-                            goal=goal,
-                            held=carry,
-                            q_goal_ref=ref,
+                            raise Stop(
+                                f"O9 rejected the first solve (rho {rho:.3f}); see the last update in exec.json"
+                            )
+                        T_t = T_plan
+                    if moved:
+                        T_body = (
+                            TG @ phi
+                        )  # the mesh is in the body frame: canonical -> body
+                        T_body[:3, :3] = T_body[:3, :3] @ Rc[A].T
+                        carry = {"mesh_path": mesh, "tool0_T_obj": T_body}
+                        goal = tool0(approach(T_t, T_p))
+                        plan_log = lambda rec, key=key: log[key]["plans"].append(
+                            {"it": it, **rec}
                         )
-                        plan_log(
-                            {
-                                "moving": True,
-                                "success": trial["path"] is not None,
-                                "reason": trial["reason"],
-                                "plan_s": time.time() - t0,
-                            }
-                        )
-                        if (
-                            trial["path"] is None
-                        ):  # e.g. inside the passive object's buffer near the end
-                            T_t, solving = T_plan, False
-                        else:
-                            t_stop = time.time()
-                            node.stop(motion)
-                            new, why = planned(
+                        if path is None:  # at rest, before the stage's first motion
+                            path, why = planned(
                                 f"{ACT} (update {it})",
                                 goal,
-                                False,
+                                True,
+                                alternatives=IK_ALTERNATIVES,
+                                fallback=True,
+                                held=carry,
+                                q_goal_ref=list(node.joints()),
+                            )
+                            plan_log(
+                                {
+                                    "success": path is not None,
+                                    "reason": why,
+                                    "plan_s": timing["plan_s"],
+                                    "failures": timing["failures"],
+                                    "fallback": timing["fallback"],
+                                }
+                            )
+                            if path is None:
+                                raise Stop(f"no plan at update {it}: {why}")
+                            T_plan = T_t
+                            motion = node.start(path, a.speed)
+                        else:
+                            # stay on the previous plan's IK branch
+                            ref = list(path[-1])
+                            # first from where the arm is now, still moving: if this fails the arm is not interrupted
+                            t0 = time.time()
+                            trial = call(
+                                "plan",
+                                q=list(node.joints()),
+                                goal=goal,
                                 held=carry,
                                 q_goal_ref=ref,
                             )
                             plan_log(
                                 {
-                                    "moving": False,
-                                    "success": new is not None,
-                                    "reason": why,
-                                    "plan_s": timing["plan_s"],
+                                    "moving": True,
+                                    "success": trial["path"] is not None,
+                                    "reason": trial["reason"],
+                                    "plan_s": time.time() - t0,
                                 }
                             )
-                            if new is None:
+                            if (
+                                trial["path"] is None
+                            ):  # e.g. inside the passive object's buffer near the end
                                 T_t, solving = T_plan, False
-                                motion = node.start(rest_of_path(), a.speed)
                             else:
-                                path, T_plan = new, T_t
-                                motion = node.start(path, a.speed)
-                            log[ACT]["stops"].append(
-                                {"it": it, "s": time.time() - t_stop}
-                            )
-            if motion is None:
-                break
-            if motion[1].done():
-                node.finish(motion)
-                break
-            if not solving:
-                time.sleep(0.02)
-            it += 1
-    except (
-        BaseException
-    ):  # Ctrl-C, a refused gate, a sidecar error: the arm must not run on
-        if motion is not None:
-            node.cancel(motion)
-        raise
-    if ACT == "place":  # straight to the target, release (supp. A.4 (b))
-        straight("place", tool0(T_t))
-        gate(a, "open the gripper (release)")
-        log[ACT]["release"] = node.gripper(OPEN_GAP, a.effort)
-    elif (
-        ACT == "rotate"
-    ):  # about the active's interaction axis, through its point (supp. A.4 (e))
-        T_a = tracked(A)
-        log[ACT]["rotate_deg"] = float(c["rotate_deg"])
-        rotation(
-            "rotate",
-            ee_cam(),
-            T_a[:3, :3] @ c["active_point"] + T_a[:3, 3],
-            T_a[:3, :3] @ c["active_axis"],
-            float(c["rotate_deg"]),
-        )
-    else:
-        time.sleep(DWELL_S)
-    T_a, T_p = tracked(A), tracked(Pv)
-    log["result"] = {
-        "cam_T_active_tracked_final": T_a,
-        "cam_T_passive_tracked_final": T_p,
-        "cam_T_ee_target": T_t,
-        "cam_T_ee_final": ee_cam(),
-        "iterations": it + 1,
-    }
+                                t_stop = time.time()
+                                node.stop(motion)
+                                new, why = planned(
+                                    f"{ACT} (update {it})",
+                                    goal,
+                                    False,
+                                    held=carry,
+                                    q_goal_ref=ref,
+                                )
+                                plan_log(
+                                    {
+                                        "moving": False,
+                                        "success": new is not None,
+                                        "reason": why,
+                                        "plan_s": timing["plan_s"],
+                                    }
+                                )
+                                if new is None:
+                                    T_t, solving = T_plan, False
+                                    motion = node.start(rest_of_path(path), a.speed)
+                                else:
+                                    path, T_plan = new, T_t
+                                    motion = node.start(path, a.speed)
+                                log[key]["stops"].append(
+                                    {"it": it, "s": time.time() - t_stop}
+                                )
+                if motion is None:
+                    break
+                if motion[1].done():
+                    node.finish(motion)
+                    break
+                if not solving:
+                    time.sleep(0.02)
+                it += 1
+        except (
+            BaseException
+        ):  # Ctrl-C, a refused gate, a sidecar error: the arm must not run on
+            if motion is not None:
+                node.cancel(motion)
+            raise
+        # place: straight to the target, release (supp. A.4 (b)) on the last stage only
+        if ACT == "place":
+            straight("place", tool0(T_t))
+            if k == len(stages) - 1:
+                gate(a, "open the gripper (release)")
+                log[key]["release"] = node.gripper(OPEN_GAP, a.effort)
+            else:  # a later stage carries the object on (DEVIATIONS #37)
+                print(
+                    f"exec: place: holding on for stage {k + 2} of {len(stages)}, {stages[k + 1]['action']}"
+                )
+        elif (
+            ACT == "rotate"
+        ):  # about the active's interaction axis, through its point (supp. A.4 (e))
+            T_a = tracked(A)
+            log[key]["rotate_deg"] = float(c["rotate_deg"])
+            rotation(
+                "rotate",
+                ee_cam(),
+                T_a[:3, :3] @ c["active_point"] + T_a[:3, 3],
+                T_a[:3, :3] @ c["active_axis"],
+                float(c["rotate_deg"]),
+            )
+        else:
+            time.sleep(DWELL_S)
+        T_a, T_p = tracked(A), tracked(Pv)
+        log[key]["result"] = log["result"] = {
+            "cam_T_active_tracked_final": T_a,
+            "cam_T_passive_tracked_final": T_p,
+            "cam_T_ee_target": T_t,
+            "cam_T_ee_final": ee_cam(),
+            "iterations": it + 1,
+        }
 
 
 def main():
