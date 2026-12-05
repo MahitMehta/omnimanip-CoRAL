@@ -47,7 +47,8 @@ MIN_DEPTH, MAX_OPEN = (
 # pinch). Straight down, the pour points the gripper back at the base and the arm's own forearm runs through the teapot.
 # Spoon: the stem 1.4 cm from its end (+x end of the mesh, 0.75 cm wide across y, 0.4-0.9 thick along z, the flat face's
 # normal), approached straight down onto the flat face, jaws closing across the stem's width (horizontal pinch),
-# the fingertips 0.25 cm past its centre (1.25 cm went about 1 cm too deep on the robot).
+# the fingertips 0.25 cm past its centre (1.25 cm went about 1 cm too deep on the robot). Either face: the pose
+# estimate fits the flat spoon upside down as well as upright, and the real-gripper check keeps the face from above.
 # Sponge: stands on its short end (12.2 cm tall, 7.3 wide, 2.3 thick; its edges are tilted in the mesh, so the axes are
 # its oriented box's), approached horizontally onto the back face (away from the camera on its source run), jaws closing
 # across the width, 4 cm above centre: at centre the gripper body comes within 1 cm of the table.
@@ -67,6 +68,7 @@ IDEAL_GRASPS = {
         "closing": (0.0, 1.0, 0.0),
         "width": 0.01,
         "depth": 0.0025,
+        "either_face": True,
     },
     "sponge": {
         "mesh_id": 1796426291,
@@ -177,7 +179,7 @@ def feasible(rep, depth, K, mask, plane):
 
 def ideal_grasp(name, mesh_path, cam_T_obj):
     """The hand-set grasp for object `name` as an AnyGrasp-style reply: the pose and its 180 deg flip about the approach
-    (the gripper is symmetric). Refuses a mesh other than the cached one it was set on. None if `name` has no entry."""
+    (the gripper is symmetric), and with "either_face" the same from the opposite side. Refuses a mesh other than the cached one it was set on. None if `name` has no entry."""
     g = IDEAL_GRASPS.get(name)
     if g is None:
         return None
@@ -196,17 +198,21 @@ def ideal_grasp(name, mesh_path, cam_T_obj):
     y = y - (y @ x) * x
     y /= np.linalg.norm(y)
     cam_T_obj = np.asarray(cam_T_obj, float)
+    faces = (x, -x) if g.get("either_face") else (x,)
     rotations = [
-        cam_T_obj[:3, :3] @ np.c_[x, s * y, s * np.cross(x, y)] for s in (1, -1)
+        cam_T_obj[:3, :3] @ np.c_[f, s * y, s * np.cross(f, y)]
+        for f in faces
+        for s in (1, -1)
     ]
     t = cam_T_obj[:3, :3] @ np.asarray(g["center"], float) + cam_T_obj[:3, 3]
+    k = len(rotations)
     return {
-        "n": 2,
+        "n": k,
         "rotations": np.array(rotations),
-        "translations": np.array([t, t]),
-        "widths": np.full(2, g["width"]),
-        "depths": np.full(2, g["depth"]),
-        "scores": np.ones(2),
+        "translations": np.array([t] * k),
+        "widths": np.full(k, g["width"]),
+        "depths": np.full(k, g["depth"]),
+        "scores": np.ones(k),
     }
 
 
