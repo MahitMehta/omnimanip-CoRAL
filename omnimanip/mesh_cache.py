@@ -1,8 +1,7 @@
 """Mesh cache (run_task --mesh-cache): an object's metric mesh (TRELLIS.2 -> Any6D, from an earlier run) reused by
-name, so registration skips TRELLIS.2 and Any6D and only FoundationPose registers it in the new scene. Used only when
-the segmented points match its height above the table, and kept only when the registered mesh's silhouette matches
-the mask; otherwise the object is generated afresh. PoseServer reads meshes from its own
-container, so an entry is copied into it (docker cp) under /tmp, and again after a PoseServer restart.
+name, so registration skips TRELLIS.2 and Any6D and only FoundationPose registers it in the new scene. Kept only when
+the registered mesh's silhouette matches the mask; otherwise the object is generated afresh. PoseServer reads meshes
+from its own container, so an entry is copied into it (docker cp) under /tmp, and again after a PoseServer restart.
 
     uv run python -m omnimanip.mesh_cache list
     uv run python -m omnimanip.mesh_cache set <name> <run_dir>      # that run's mesh of <name> becomes the entry
@@ -22,10 +21,7 @@ from .config import ROOT
 
 CACHE_DIR = ROOT / "outputs" / "mesh_cache"
 POSE_CONTAINER, POSE_DIR = "PoseServer", "/tmp/omnimanip_mesh_cache"
-SIZE_TOL, MIN_IOU = (
-    0.02,
-    0.7,
-)  # m: observed vs cached height; silhouette-vs-mask IoU to keep a mesh
+MIN_IOU = 0.7  # silhouette-vs-mask IoU to keep a mesh
 FILES = ("mesh.obj", "material.mtl", "material_0.png")
 
 
@@ -57,14 +53,6 @@ def _footprint(P, plane):
     )
 
 
-def observed_size(depth, K, mask, plane):
-    """(height of the object's top above the table, footprint) from its segmented depth, in m."""
-    v, u = np.nonzero(mask & (depth > 0.05) & (depth < 3.0))
-    z = depth[v, u]
-    P = np.c_[(u - K[0][2]) * z / K[0][0], (v - K[1][2]) * z / K[1][1], z]
-    return float(np.percentile(_height(P, plane), 98)), _footprint(P, plane)
-
-
 def mesh_size(V, cam_T_obj, plane):
     """(height, footprint) of mesh vertices V (object frame) placed at cam_T_obj, in m."""
     P = V @ np.asarray(cam_T_obj)[:3, :3].T + np.asarray(cam_T_obj)[:3, 3]
@@ -90,28 +78,12 @@ def entry(name):
     )
 
 
-def lookup(name, depth, K, mask, plane):
+def lookup(name):
     """-> (entry dir or None, reason)."""
     d = entry(name)
     if d is None:
         return None, f"no cached mesh for {name!r}"
     m = json.loads((d / "meta.json").read_text())
-    if "extents_m" not in m:  # entries saved before extents were recorded
-        from . import shared_perception as S
-
-        m["extents_m"] = extents(S.read_obj(d / "mesh.obj")[0])
-        (d / "meta.json").write_text(json.dumps(m, indent=1))
-    h, _ = observed_size(
-        depth, K, mask, plane
-    )  # not the footprint: it read 5-6 cm too wide from a side camera (2026-11-02)
-    if (
-        min(abs(h - e) for e in m["extents_m"]) > SIZE_TOL
-    ):  # any resting pose: lying, standing or on its side
-        cached = " / ".join(f"{100 * e:.1f}" for e in m["extents_m"])
-        return (
-            None,
-            f"{name!r} looks different from the cached one: {100 * h:.1f} cm tall (cached {cached})",
-        )
     return d, f"cached mesh of {name!r} from {m['source_run']}"
 
 
