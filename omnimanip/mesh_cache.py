@@ -21,7 +21,7 @@ from .config import ROOT
 
 CACHE_DIR = ROOT / "outputs" / "mesh_cache"
 POSE_CONTAINER, POSE_DIR = "PoseServer", "/tmp/omnimanip_mesh_cache"
-MIN_IOU = 0.7  # silhouette-vs-mask IoU to keep a mesh
+MIN_IOU = 0.6  # silhouette-vs-mask IoU to keep a mesh (thin objects, such as a spoon, fit lower)
 FILES = ("mesh.obj", "material.mtl", "material_0.png")
 
 
