@@ -4,8 +4,10 @@ O10) for a run_task run: the hardware counterpart of sim/execute.py, same primit
   grasp  cuRobo move to 8 cm in front of the grasp pose (12 / 16 cm if refused), straight in, close, straight
          10 cm up (DEVIATIONS #33)
   pour   cuRobo move to the O9 target pose carrying the object; hold
-  place  cuRobo move to max(v, 4 cm) in front of the target along the passive axis (v = |d|), straight to the target,
-         open (only on the last stage: before another stage it keeps hold; DEVIATIONS #37)
+  place-and-release / place-and-hold
+         cuRobo move to max(v, 4 cm) in front of the target along the passive axis (v = |d|), straight to the target;
+         place-and-release then opens (only on the last stage: before another stage it keeps hold; DEVIATIONS #37),
+         place-and-hold keeps hold (DEVIATIONS #38). A plan's plain "place" (runs before the split) is place-and-release
   rotate cuRobo move to the O9 target pose carrying the object, then turn it by the constraint's rotate_deg about its
          interaction axis through its interaction point, as straight tool moves of <= 10 deg (supp. A.4 (e);
          DEVIATIONS #36)
@@ -92,6 +94,11 @@ POSE_ADDR = os.environ.get("POSE_ADDR", "tcp://127.0.0.1:5667")
 # m, tried in order; one whose straight approach is refused counts as refused (4 cm: near the wrist singularity
 # the 8 cm approach needed a 0.32 rad joint step, run 20261112_033826)
 PRE_GRASP = (0.08, 0.04, 0.12, 0.16)
+PLACE = (
+    "place-and-release",
+    "place-and-hold",
+    "place",
+)  # "place": a plan from before the split (= and-release)
 PRE_PLACE = 0.04  # m: place's planned move ends at least this far before the target; cuRobo's margins refused a
 # marker 1.6 cm into a cup at v = 0 (run 20261111_221720); the straight move in isn't collision-checked
 LIFT = 0.10  # m straight up after closing (DEVIATIONS #33)
@@ -736,7 +743,7 @@ def run(node, a, log):
 
     def approach(T_t, T_p):
         T = T_t.copy()
-        if ACT == "place":
+        if ACT in PLACE:
             T[:3, 3] -= max(abs(c["distance_m"]), PRE_PLACE) * (
                 T_p[:3, :3] @ c["passive_axis"]
             )
@@ -956,10 +963,12 @@ def run(node, a, log):
             if motion is not None:
                 node.cancel(motion)
             raise
-        # place: straight to the target, release (supp. A.4 (b)) on the last stage only
-        if ACT == "place":
-            straight("place", tool0(T_t))
-            if k == len(stages) - 1:
+        # place: straight to the target; place-and-release releases (supp. A.4 (b)) on the last stage only
+        if ACT in PLACE:
+            straight(ACT, tool0(T_t))
+            if ACT == "place-and-hold":
+                print("exec: place-and-hold: holding at the target")
+            elif k == len(stages) - 1:
                 gate(a, "open the gripper (release)")
                 log[key]["release"] = node.gripper(OPEN_GAP, a.effort)
             else:  # a later stage carries the object on (DEVIATIONS #37)

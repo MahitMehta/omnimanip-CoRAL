@@ -10,7 +10,7 @@
     "stages": {"type": "array", "items": {
       "type": "object",
       "properties": {
-        "action": {"type": "string", "enum": ["grasp", "place", "push", "pull", "rotate", "pour"]},
+        "action": {"type": "string", "enum": ["grasp", "place-and-release", "place-and-hold", "push", "pull", "rotate", "pour"]},
         "active_object_ID": {"type": "string"},
         "passive_object_ID": {"type": "string"}},
       "required": ["action", "active_object_ID", "passive_object_ID"]}},
@@ -19,7 +19,7 @@
       "properties": {
         "object_ID": {"type": "string"},
         "element": {"type": "object", "properties": {
-          "action": {"type": "string", "enum": ["grasp", "place", "push", "pull", "rotate", "pour"]},
+          "action": {"type": "string", "enum": ["grasp", "place-and-release", "place-and-hold", "push", "pull", "rotate", "pour"]},
           "type": {"type": "string", "enum": ["active", "passive"]},
           "interaction_part": {"type": "string"},
           "part_visible_and_tangible": {"type": "boolean"}},

@@ -3,7 +3,9 @@ for a planned run (python -m omnimanip.run --sim ... --gt).
 
   grasp  move to 8 cm in front of the grasp pose, move forward, close (supp. A.4 (a)), lift 10 cm (DEVIATIONS #33)
   pour   move to the O9 target pose (supp. A.4 (f)); hold there
-  place  move to v cm in front of the O9 target pose, move to the target, open the gripper (supp. A.4 (b); v = |d|, O10)
+  place-and-release / place-and-hold
+         move to v cm in front of the O9 target pose, move to the target; place-and-release (or a plan's plain "place")
+         then opens the gripper (supp. A.4 (b); v = |d|, O10), place-and-hold keeps hold (DEVIATIONS #38)
   rotate move to the O9 target pose, then turn the object by the constraint's rotate_deg about its interaction axis
          through its interaction point, as straight moves of <= 10 deg (supp. A.4 (e); DEVIATIONS #36)
   Both: the target is re-solved on every tracker update, with Phi re-measured from the tracked active pose, until
@@ -68,6 +70,12 @@ SETTLE_MM, SETTLE_STEPS = (
 )  # before closing, hold the grasp pose until the EE is this close (step cap)
 MASK_GROW = 5  # px: the held object's mask is grown by this before it is cleared from the map (edge pixels)
 DWELL = 40  # control steps held at the pour pose
+PLACE = (
+    "place-and-release",
+    "place-and-hold",
+    "place",
+)  # "place": a plan from before the split (= and-release)
+RELEASE = ("place-and-release", "place")
 ROT_STEP_DEG = 10.0  # rotate's arc as straight moves this far apart (as execute_node)
 SITE = "gripper0_right_grip_site"  # robosuite: x = closing, z = approach
 GRASP_R_SITE = np.array(
@@ -363,7 +371,7 @@ def approach(T_t, T_p):
     """The planned goal for target T_t: the target itself (pour), or v = |d| in front of it along the passive
     axis (place)."""
     T = T_t.copy()
-    if ACT == "place":
+    if ACT in PLACE:
         T[:3, 3] -= abs(c["distance_m"]) * (T_p[:3, :3] @ c["passive_axis"])
     return T
 
@@ -444,11 +452,12 @@ for it in range(200):
     k += CHUNK
 slip_max = (slip.max_dpos, slip.max_drot)
 if (
-    ACT == "place" and "failed" not in log[ACT]
-):  # forward to the target, release, let the object settle
+    ACT in PLACE and "failed" not in log[ACT]
+):  # forward to the target; release (place-and-release), let the object settle
     log[ACT]["forward"] = all(go(T, GRIPPER_CLOSE) for T in line(ee_cam(), T_t))
     slip = None
-    tracker.hold(arm.q(), GRIPPER_OPEN, DWELL, on_step=on_step)
+    if ACT in RELEASE:
+        tracker.hold(arm.q(), GRIPPER_OPEN, DWELL, on_step=on_step)
 if (
     ACT == "rotate" and "failed" not in log[ACT]
 ):  # about the active's interaction axis, through its point (supp. A.4 (e))
@@ -466,7 +475,7 @@ if (
         go(T, GRIPPER_CLOSE) for T0_, T1_ in zip(Ts, Ts[1:]) for T in line(T0_, T1_)
     )
 tracker.hold(
-    arm.q(), GRIPPER_OPEN if ACT == "place" else GRIPPER_CLOSE, DWELL, on_step=on_step
+    arm.q(), GRIPPER_OPEN if ACT in RELEASE else GRIPPER_CLOSE, DWELL, on_step=on_step
 )
 
 # outcome, on the ground-truth poses
