@@ -107,7 +107,11 @@ def perception(r, a):
     rng = np.random.default_rng(a.seed)
     laps = S.Laps()
     rgb, depth, K, packet, rmask = (
-        S.sim_packet(a.sim) if a.sim else S.bag_packet(a.extracted, a.start)
+        S.sim_packet(a.sim)
+        if a.sim
+        else S.capture_packet(a.capture)
+        if a.capture
+        else S.bag_packet(a.extracted, a.start)
     )
     laps("capture")
     if not a.sim:  # the sim robot stands on a pedestal; on a bag, warn and go on (old bags carry old calibrations)
@@ -144,7 +148,15 @@ def perception(r, a):
             )
         else:
             rec = S.register(
-                mid, rgb, depth, K, marks[mid], arm, r.dir, decide=not a.no_decide
+                mid,
+                rgb,
+                depth,
+                K,
+                marks[mid],
+                arm,
+                r.dir,
+                decide=not a.no_decide,
+                mesh_gen=a.mesh,
             )
         laps(f"register:{o['object_ID']}")
         cam_T_can, Vc, F, crec = S.canonicalize(rec, packet)
@@ -593,6 +605,17 @@ def main():
         default=None,
         metavar=("SIGMA_T_M", "SIGMA_R_DEG"),
         help="with --sim: ground-truth mesh + pose with this noise in place of register/canonicalize",
+    )
+    ap.add_argument(
+        "--capture",
+        default=None,
+        help="an earlier robot run's saved frame (run_task's or rekep's run dir) instead of the bag",
+    )
+    ap.add_argument(
+        "--mesh",
+        default="trellis2",
+        choices=("trellis2", "triposr"),
+        help="perception's mesh generator before Any6D (triposr: TripoSRServer-mahit, vertex colours)",
     )
     ap.add_argument("--seed", type=int, default=0, help="--gt noise seed")
     ap.add_argument(

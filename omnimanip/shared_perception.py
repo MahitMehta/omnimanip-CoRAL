@@ -210,6 +210,17 @@ def sim_packet(frame_dir):
     return rgb, depth, K, packet, rmask
 
 
+def capture_packet(run_dir):
+    """A frame packet saved by an earlier robot run (run_task's or rekep's run dir: rgb.png, the median
+    depth_mm.png, packet.json, robot_mask.png), as captured. -> (rgb, depth (m), K, packet, robot mask)."""
+    d = Path(run_dir)
+    packet = json.loads((d / "packet.json").read_text())
+    rgb = cv2.cvtColor(imread(d / "rgb.png"), cv2.COLOR_BGR2RGB)
+    depth = imread(d / "depth_mm.png", cv2.IMREAD_UNCHANGED).astype(np.float32) * 1e-3
+    rmask = imread(d / "robot_mask.png", cv2.IMREAD_GRAYSCALE) > 127
+    return rgb, depth, np.array(packet["K"], float), packet, rmask
+
+
 def sim_gt(frame_dir, mark_id, rgb, mask, noise, rng):
     """Privileged register for a sim frame (stands in for register(); tests the later stages, not the pose
     models): the sim object whose ground-truth mask best overlaps the mark, its visual mesh, and its ground-truth
@@ -385,14 +396,19 @@ def register(
     cache_name=None,
     plane=None,
     low_res=False,
+    mesh_gen="trellis2",
 ):
     """run_scene step 3 for one mark: TRELLIS.2 canonical GLB -> Any6D metric final_mesh -> FoundationPose
     register on it with the re-rank + Orient Anything yaw decision (decide=False: the scorer's pick, as
     run_scene --no-decide). Copies final_mesh locally. With cache_name (and the table plane): the object's cached
     mesh when it has one and it fits the mask (mesh_cache), else generated and cached if it has no entry yet. low_res: generate with
-    LOW_RES_TRELLIS (cached the same way).
-    -> record {cam_T_obj, fp_scorer, final_mesh (local path), decision, any6d, trellis2, mesh_cache}."""
+    LOW_RES_TRELLIS (cached the same way). mesh_gen="triposr": TripoSR's vertex-coloured mesh in place of TRELLIS.2's
+    GLB (no cache).
+    -> record {cam_T_obj, fp_scorer, final_mesh (local path), decision, any6d, trellis2 (or triposr), mesh_cache}."""
     k, out_dir = key(mark_id), Path(out_dir)
+    assert not (cache_name and mesh_gen == "triposr"), (
+        "the mesh cache holds textured meshes only"
+    )
     missed = None  # why the cached mesh wasn't used: the record's mesh_cache.why
     if cache_name:
         d, why = mesh_cache.lookup(cache_name)
@@ -413,7 +429,16 @@ def register(
                 flush=True,
             )
     rec = _register_mesh(
-        mark_id, rgb, depth, K, mask, arm, out_dir, decide, low_res=low_res
+        mark_id,
+        rgb,
+        depth,
+        K,
+        mask,
+        arm,
+        out_dir,
+        decide,
+        low_res=low_res,
+        mesh_gen=mesh_gen,
     )
     if cache_name and mesh_cache.entry(cache_name) is None:
         iou = _fit_iou(rec, K, mask)
@@ -437,7 +462,17 @@ def _fit_iou(rec, K, mask):
 
 
 def _register_mesh(
-    mark_id, rgb, depth, K, mask, arm, out_dir, decide, cached=None, low_res=False
+    mark_id,
+    rgb,
+    depth,
+    K,
+    mask,
+    arm,
+    out_dir,
+    decide,
+    cached=None,
+    low_res=False,
+    mesh_gen="trellis2",
 ):
     """register's pipeline for one mark; `cached` (a mesh_cache entry dir) replaces TRELLIS.2 + Any6D."""
     k = key(mark_id)
@@ -451,7 +486,7 @@ def _register_mesh(
         laps("mesh_cache")
     else:
         with GENERATE_LOCK:
-            t2, a6 = _generate(k, rgb, dc, K, m8, out_dir, laps, low_res)
+            t2, a6 = _generate(k, rgb, dc, K, m8, out_dir, laps, low_res, mesh_gen)
     pose = cli("pose", 300)
     rep = pose.call(
         {
@@ -489,7 +524,9 @@ def _register_mesh(
     laps("yaw_decision")
     if dec["hard_stop"]:
         raise fp.GateStop("decision", f"{k}: {dec['reason']} -- {dec.get('note', '')}")
-    local = _copy_mesh(k, out_dir, a6["mesh_path"], cached)
+    local = _copy_mesh(
+        k, out_dir, a6["mesh_path"], cached, textured=mesh_gen != "triposr"
+    )
     laps("mesh_copy")
     T = np.asarray(T_sel if T_sel is not None else rep["pose"], float)
     return {
@@ -506,33 +543,29 @@ def _register_mesh(
             "extents": np.asarray(a6["extents"], float),
             "mesh": a6["mesh_path"],
         },
-        "trellis2": None
+        mesh_gen: None
         if t2 is None
         else {"glb": t2["glb_path"], "gen_time": t2["gen_time"]},
         "time_s": dict(laps),
     }
 
 
-def _generate(k, rgb, dc, K, m8, out_dir, laps, low_res=False):
-    """TRELLIS.2 canonical GLB -> Any6D metric mesh. -> (trellis2 reply, any6d reply)."""
-    t2 = cli(
-        "trellis2_low_res" if low_res else "trellis2", 600
-    ).call(  # s: a lid took ~390 s, past the old 400 once queued
-        {
-            "op": "generate",
-            "rgb": rgb,
-            "seed": 42,
-            "decimation_target": 500000,
-            "texture_size": 2048,
-            "output_name": f"{k}_{out_dir.name}",
-            "return_glb": False,
-            "mask": m8 * 255,
-            # no depth/K: they only trigger the sidecar's metric-scale branch, which run_scene records but
-            # never uses (Any6D does the scaling); the GLB does not depend on them (DEVIATIONS #12)
-            **(LOW_RES_TRELLIS if low_res else {}),
-        }
-    )
-    laps("trellis2")
+def _generate(k, rgb, dc, K, m8, out_dir, laps, low_res=False, mesh_gen="trellis2"):
+    """TRELLIS.2 canonical GLB (or TripoSR's mesh) -> Any6D metric mesh. -> (generator reply, any6d reply)."""
+    # TripoSR at its run.py defaults (threshold 25, 256^3 marching cubes, foreground ratio 0.85)
+    if mesh_gen == "triposr":
+        t2 = cli("triposr", 120).call(
+            {
+                "cmd": "generate",
+                "rgb": rgb,
+                "mask": m8,
+                "output_name": f"{k}_{out_dir.name}_triposr",
+            }
+        )
+        t2["glb_path"] = t2["mesh_path"]
+    else:
+        t2 = _trellis2(k, rgb, m8, out_dir, low_res)
+    laps(mesh_gen)
     a6 = cli("any6d", 1000).call(
         {
             "cmd": "estimate",
@@ -549,7 +582,27 @@ def _generate(k, rgb, dc, K, m8, out_dir, laps, low_res=False):
     return t2, a6
 
 
-def _copy_mesh(k, out_dir, mesh_path, cached):
+def _trellis2(k, rgb, m8, out_dir, low_res):
+    return cli(
+        "trellis2_low_res" if low_res else "trellis2", 600
+    ).call(  # s: a lid took ~390 s, past the old 400 once queued
+        {
+            "op": "generate",
+            "rgb": rgb,
+            "seed": 42,
+            "decimation_target": 500000,
+            "texture_size": 2048,
+            "output_name": f"{k}_{out_dir.name}",
+            "return_glb": False,
+            "mask": m8 * 255,
+            # no depth/K: they only trigger the sidecar's metric-scale branch, which run_scene records but
+            # never uses (Any6D does the scaling); the GLB does not depend on them (DEVIATIONS #12)
+            **(LOW_RES_TRELLIS if low_res else {}),
+        }
+    )
+
+
+def _copy_mesh(k, out_dir, mesh_path, cached, textured=True):
     """The registered mesh with its texture, local in out_dir/objects/<k>/ (the cache entry's, or Any6D's).
     Any6D's per-object work dir holds the mesh with ITS texture; the top-level material_0.png is shared and
     overwritten by every object, so it can belong to a different mesh."""
@@ -566,7 +619,8 @@ def _copy_mesh(k, out_dir, mesh_path, cached):
             shutil.copy(cached / f, local.parent)
         return local
     src = f"{ANY6D_HOST_DIR}/{k}"
-    files = [local.name, "material.mtl", "material_0.png"]
+    # an untextured (vertex-coloured) mesh has no material files; old ones in the dir belong to an earlier mesh
+    files = [local.name] + (["material.mtl", "material_0.png"] if textured else [])
     if Path(src).is_dir():  # running on the desktop itself (omnimanip.server)
         for f in files:
             shutil.copy(Path(src) / f, local.parent)

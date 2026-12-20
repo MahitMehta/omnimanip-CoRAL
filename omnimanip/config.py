@@ -22,6 +22,8 @@ SIDECARS = {
     # Trellis2Server-mahit (same image and mounts as Albus's, server.py forked for the run_task --low-res-mesh options)
     "trellis2_low_res": int(os.getenv("TRELLIS2_LOW_RES_PORT", "5679")),
     "sam3": 5670,
+    # TripoSRServer-mahit (our triposr_server in the TRELLIS.2 image): omnimanip.run --mesh triposr
+    "triposr": int(os.getenv("TRIPOSR_PORT", "5675")),
     # CuroboServer-OmniManip (same image and code as Albus's on 5671): motion.py resets and refills the ESDF, which
     # must never touch the live map his bridge feeds
     "curobo": int(os.getenv("CUROBO_PORT", "5681")),
