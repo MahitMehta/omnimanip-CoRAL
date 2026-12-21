@@ -403,12 +403,9 @@ def register(
     run_scene --no-decide). Copies final_mesh locally. With cache_name (and the table plane): the object's cached
     mesh when it has one and it fits the mask (mesh_cache), else generated and cached if it has no entry yet. low_res: generate with
     LOW_RES_TRELLIS (cached the same way). mesh_gen="triposr": TripoSR's vertex-coloured mesh in place of TRELLIS.2's
-    GLB (no cache).
+    GLB (cached the same way; a cached mesh is used whichever generator made it).
     -> record {cam_T_obj, fp_scorer, final_mesh (local path), decision, any6d, trellis2 (or triposr), mesh_cache}."""
     k, out_dir = key(mark_id), Path(out_dir)
-    assert not (cache_name and mesh_gen == "triposr"), (
-        "the mesh cache holds textured meshes only"
-    )
     missed = None  # why the cached mesh wasn't used: the record's mesh_cache.why
     if cache_name:
         d, why = mesh_cache.lookup(cache_name)
@@ -444,7 +441,12 @@ def register(
         iou = _fit_iou(rec, K, mask)
         if iou >= mesh_cache.MIN_IOU:
             meta = mesh_cache.save(
-                cache_name, rec["final_mesh"], rec["cam_T_obj"], plane, out_dir.name
+                cache_name,
+                rec["final_mesh"],
+                rec["cam_T_obj"],
+                plane,
+                out_dir.name,
+                mesh_gen,
             )
             print(
                 f"[mesh cache] saved {cache_name!r} from this run ({100 * meta['height_m']:.1f} cm tall)",
@@ -616,7 +618,8 @@ def _copy_mesh(k, out_dir, mesh_path, cached, textured=True):
     if cached is not None:
         shutil.copy(cached / "mesh.obj", local)
         for f in ("material.mtl", "material_0.png"):
-            shutil.copy(cached / f, local.parent)
+            if (cached / f).exists():  # none for a TripoSR mesh
+                shutil.copy(cached / f, local.parent)
         return local
     src = f"{ANY6D_HOST_DIR}/{k}"
     # an untextured (vertex-coloured) mesh has no material files; old ones in the dir belong to an earlier mesh

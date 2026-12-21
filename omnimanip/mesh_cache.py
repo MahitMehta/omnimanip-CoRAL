@@ -1,5 +1,5 @@
-"""Mesh cache (run_task --mesh-cache): an object's metric mesh (TRELLIS.2 -> Any6D, from an earlier run) reused by
-name, so registration skips TRELLIS.2 and Any6D and only FoundationPose registers it in the new scene. Kept only when
+"""Mesh cache (run_task --mesh-cache): an object's metric mesh (TRELLIS.2 or TripoSR -> Any6D, from an earlier run)
+reused by name whichever generator the run asks for, so registration skips mesh generation and Any6D and only FoundationPose registers it in the new scene. Kept only when
 the registered mesh's silhouette matches the mask; otherwise the object is generated afresh. PoseServer reads meshes
 from its own container, so an entry is copied into it (docker cp) under /tmp, and again after a PoseServer restart.
 
@@ -22,6 +22,7 @@ from .config import ROOT
 CACHE_DIR = ROOT / "outputs" / "mesh_cache"
 POSE_CONTAINER, POSE_DIR = "PoseServer", "/tmp/omnimanip_mesh_cache"
 MIN_IOU = 0.5  # silhouette-vs-mask IoU to keep a mesh (thin objects, such as a spoon, fit lower: 0.57 with its stem off a box edge)
+# TripoSR's vertex-coloured mesh has no material files
 FILES = ("mesh.obj", "material.mtl", "material_0.png")
 
 
@@ -71,11 +72,7 @@ def extents(V):
 
 def entry(name):
     d = CACHE_DIR / name
-    return (
-        d
-        if (d / "meta.json").exists() and all((d / f).exists() for f in FILES)
-        else None
-    )
+    return d if (d / "meta.json").exists() and (d / "mesh.obj").exists() else None
 
 
 def lookup(name):
@@ -84,7 +81,10 @@ def lookup(name):
     if d is None:
         return None, f"no cached mesh for {name!r}"
     m = json.loads((d / "meta.json").read_text())
-    return d, f"cached mesh of {name!r} from {m['source_run']}"
+    return (
+        d,
+        f"cached {m.get('mesh_gen', 'trellis2')} mesh of {name!r} from {m['source_run']}",
+    )
 
 
 def in_pose_container(d):
@@ -100,15 +100,15 @@ def in_pose_container(d):
         subprocess.run(
             ["docker", "exec", POSE_CONTAINER, "mkdir", "-p", dst], check=True
         )
-        for f in FILES:
+        for f in (f for f in FILES if (d / f).exists()):
             subprocess.run(
                 ["docker", "cp", str(d / f), f"{POSE_CONTAINER}:{dst}/{f}"], check=True
             )
     return f"{dst}/mesh.obj"
 
 
-def save(name, mesh_obj, cam_T_obj, plane, source_run):
-    """A run's metric mesh (OBJ with material.mtl / material_0.png beside it) as the entry for name."""
+def save(name, mesh_obj, cam_T_obj, plane, source_run, mesh_gen):
+    """A run's metric mesh (OBJ, with material.mtl / material_0.png beside it if textured) as the entry for name."""
     from . import shared_perception as S
 
     src = Path(mesh_obj)
@@ -120,11 +120,13 @@ def save(name, mesh_obj, cam_T_obj, plane, source_run):
     shutil.copy(
         src, d / "mesh.obj"
     )  # its mtllib is material.mtl, whose map_Kd is material_0.png
-    for f_ in ("material.mtl", "material_0.png"):
-        shutil.copy(src.parent / f_, d / f_)
+    if mesh_gen != "triposr":
+        for f_ in ("material.mtl", "material_0.png"):
+            shutil.copy(src.parent / f_, d / f_)
     meta = {
         "name": name,
         "source_run": str(source_run),
+        "mesh_gen": mesh_gen,
         "height_m": h,
         "footprint_m": f,
         "extents_m": extents(V),
@@ -140,7 +142,7 @@ if __name__ == "__main__":
         for d in sorted(CACHE_DIR.glob("*/meta.json")):
             m = json.loads(d.read_text())
             print(
-                f"{m['name']:10s} {100 * m['height_m']:5.1f} cm tall, {100 * m['footprint_m']:5.1f} cm across, from {m['source_run']}"
+                f"{m['name']:10s} {m.get('mesh_gen', 'trellis2'):8s} {100 * m['height_m']:5.1f} cm tall, {100 * m['footprint_m']:5.1f} cm across, from {m['source_run']}"
             )
     elif cmd == "set":
         name, run = sys.argv[2], Path(sys.argv[3])
@@ -153,6 +155,7 @@ if __name__ == "__main__":
                 o["cam_T_obj"],
                 plane,
                 run.name,
+                "triposr" if o.get("triposr") else "trellis2",
             )
         )
     elif cmd == "drop":

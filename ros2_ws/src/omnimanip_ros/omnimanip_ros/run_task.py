@@ -694,7 +694,7 @@ def main():
     ap.add_argument(
         "--mesh-cache",
         action="store_true",
-        help="reuse each object's cached mesh when it matches (skips TRELLIS.2 + Any6D); cache new ones (omnimanip.mesh_cache)",
+        help="reuse each object's cached mesh when it matches, whichever generator made it (skips generation + Any6D); cache new ones (omnimanip.mesh_cache)",
     )
     ap.add_argument(
         "--low-res-mesh",
@@ -706,7 +706,7 @@ def main():
         "--mesh",
         choices=("trellis2", "triposr"),
         default="trellis2",
-        help="the mesh generator before Any6D (triposr: TripoSRServer-mahit, vertex colours; no --mesh-cache)",
+        help="the mesh generator before Any6D for an object not taken from the cache (triposr: TripoSRServer-mahit, vertex colours)",
     )
     ap.add_argument(
         "--top-down-deg",
@@ -738,11 +738,11 @@ def main():
         help="SCAFFOLD grid for the interaction points: n dots along a real crop's long side, n x n on a mesh render",
     )
     a, ros_args = ap.parse_known_args()
-    a.mesh_cache = a.mesh_cache or a.low_res_mesh
-    if a.mesh == "triposr" and a.mesh_cache:
+    if a.mesh == "triposr" and a.low_res_mesh:
         ap.error(
-            "--mesh triposr: the mesh cache holds TRELLIS.2's textured meshes only"
+            "--low-res-mesh sets TRELLIS.2's settings: use --mesh-cache with --mesh triposr"
         )
+    a.mesh_cache = a.mesh_cache or a.low_res_mesh
     if a.ideal_grasp and not a.mesh_cache:
         ap.error(
             "--ideal-grasp needs --mesh-cache: its poses are set on the cached meshes"

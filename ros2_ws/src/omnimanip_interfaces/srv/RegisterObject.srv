@@ -10,7 +10,7 @@ bool decide true                # false = FoundationPose's scorer pick (--no-dec
 string run_dir                  # the mesh is copied to run_dir/objects/omni_m<id>/
 string object_name              # the plan's name: reuse / fill its mesh cache entry (run_task --mesh-cache); empty = off
 bool low_res_mesh false         # a newly generated mesh uses the low-resolution TRELLIS.2 settings (run_task --low-res-mesh)
-string mesh "trellis2"          # the mesh generator before Any6D: trellis2 or triposr (run_task --mesh; triposr: no cache)
+string mesh "trellis2"          # the mesh generator before Any6D: trellis2 or triposr (run_task --mesh)
 ---
 bool success
 string message
