@@ -1072,6 +1072,15 @@ def main():
     finally:
         log["track_events"] = node.events
         log["motions"] = node.sent
+        out = Path(a.run) / "exec.json"
+        dump = lambda: out.write_text(
+            json.dumps(
+                log,
+                indent=1,
+                default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x),
+            )
+        )
+        dump()  # now as well: a second Ctrl-C in the video's tail below must not lose undo's paths
         time.sleep(REC_TAIL)
         rec.terminate()  # it then encodes what it has queued
         try:
@@ -1092,13 +1101,7 @@ def main():
             "local": vt.get("local"),
             "fps": REC_FPS,
         }
-        (Path(a.run) / "exec.json").write_text(
-            json.dumps(
-                log,
-                indent=1,
-                default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x),
-            )
-        )
+        dump()
         print("exec:", log["status"])
         print(
             "undo (moves the arm back, opens the gripper where it closed; no gates): "
