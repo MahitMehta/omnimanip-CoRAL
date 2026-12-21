@@ -115,6 +115,7 @@ def register(r):
         if r.get("object_name")
         else None,
         low_res=r.get("low_res_mesh", False),
+        mesh_gen=r.get("mesh", "trellis2"),
     )
     return {
         "mesh_path": rec["final_mesh"],

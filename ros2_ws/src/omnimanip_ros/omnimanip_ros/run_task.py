@@ -291,6 +291,7 @@ def run(
     ideal_grasp=False,
     grasps_only=False,
     low_res_mesh=False,
+    mesh="trellis2",
     planner="curobo",
     scaffold=8,
 ):
@@ -360,6 +361,7 @@ def run(
             run_dir=str(run),
             object_name=o.name if mesh_cache else "",
             low_res_mesh=low_res_mesh,
+            mesh=mesh,
         )
         can = node.call(
             "canonicalize",
@@ -664,6 +666,7 @@ def _resume(a, out):
             ("--no-decide", a.no_decide),
             ("--mesh-cache", a.mesh_cache and not a.low_res_mesh),
             ("--low-res-mesh", a.low_res_mesh),
+            (f"--mesh {a.mesh}", a.mesh != "trellis2"),
             ("--ideal-grasp", a.ideal_grasp),
             ("--grasps-only", a.grasps_only),
             (f"--top-down-deg {a.top_down_deg:g}", a.top_down_deg > 0),
@@ -700,6 +703,12 @@ def main():
         "(shared_perception.LOW_RES_TRELLIS, needs Trellis2Server-mahit), cached like any other",
     )
     ap.add_argument(
+        "--mesh",
+        choices=("trellis2", "triposr"),
+        default="trellis2",
+        help="the mesh generator before Any6D (triposr: TripoSRServer-mahit, vertex colours; no --mesh-cache)",
+    )
+    ap.add_argument(
         "--top-down-deg",
         type=float,
         default=0.0,
@@ -730,6 +739,10 @@ def main():
     )
     a, ros_args = ap.parse_known_args()
     a.mesh_cache = a.mesh_cache or a.low_res_mesh
+    if a.mesh == "triposr" and a.mesh_cache:
+        ap.error(
+            "--mesh triposr: the mesh cache holds TRELLIS.2's textured meshes only"
+        )
     if a.ideal_grasp and not a.mesh_cache:
         ap.error(
             "--ideal-grasp needs --mesh-cache: its poses are set on the cached meshes"
@@ -764,6 +777,7 @@ def main():
             ideal_grasp=a.ideal_grasp,
             grasps_only=a.grasps_only,
             low_res_mesh=a.low_res_mesh,
+            mesh=a.mesh,
             planner=a.planner,
             scaffold=a.scaffold,
         )
