@@ -52,6 +52,9 @@ MIN_DEPTH, MAX_OPEN = (
 # Sponge: stands on its short end (12.2 cm tall, 7.3 wide, 2.3 thick; its edges are tilted in the mesh, so the axes are
 # its oriented box's), approached horizontally onto the back face (away from the camera on its source run), jaws closing
 # across the width, 4 cm above centre: at centre the gripper body comes within 1 cm of the table.
+# Mug: the handle (a 1.45 cm thick loop, its outer bar 6.2-6.9 cm from the mug's axis, its top 2.4 cm above mid height)
+# 6.15 cm out and 2 cm above mid height, approached straight down the mug's axis (its bottom face's normal), jaws
+# closing across the loop, fingertips 0.75 cm above mid height: at 1.5 cm above it a palm sphere met the rim.
 IDEAL_GRASPS = {
     "teapot": {
         "mesh_id": 1793654715,
@@ -76,6 +79,14 @@ IDEAL_GRASPS = {
         "approach": (-0.364, -0.093, -0.927),
         "closing": (-0.922, -0.103, 0.373),
         "width": 0.075,
+        "depth": 0.0125,
+    },
+    "mug": {
+        "mesh_id": 1793654710,
+        "center": (0.0501, 0.015, 0.0128),
+        "approach": (-0.058, -0.981, -0.186),
+        "closing": (0.215, 0.17, -0.962),
+        "width": 0.015,
         "depth": 0.0125,
     },
 }
