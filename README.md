@@ -55,7 +55,7 @@ cp .env.example .env         # GEMINI_API_KEY, HOST (the GPU box running the sid
 
 ```bash
 uv run python -m omnimanip.extract_bag bag/<stamp> extracted
-uv run python -m omnimanip.run --out outputs/<name> [--start 58]     # stages 1-16; --from <stage> resumes
+uv run python -m omnimanip.run [--start 58]     # stages 1-16 into a new outputs/<stamp> (--out <dir> to name it); --from <stage> --out <dir> resumes
 # --capture <run_dir>: a robot run's saved frame (run_task's or rekep's) instead of the bag; --mesh triposr: TripoSR meshes
 #   (TripoSRServer-mahit on CoRAL, 5675)
 ```

@@ -8,6 +8,7 @@ earlier ones wrote, so --from resumes a run at any stage.
 
 import argparse
 import json
+from datetime import datetime
 from functools import cached_property
 from pathlib import Path
 
@@ -581,7 +582,11 @@ STAGES = {
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True, help="the run directory")
+    ap.add_argument(
+        "--out",
+        default=None,
+        help="the run directory (default: a new outputs/<YYYYmmdd_HHMMSS>; give it to resume with --from)",
+    )
     ap.add_argument(
         "--from", dest="start_stage", default="perception", choices=list(STAGES)
     )
@@ -637,6 +642,11 @@ def main():
     a = ap.parse_args()
     assert a.gt is None or a.sim, "--gt needs --sim"
     names = list(STAGES)
+    assert a.out or a.start_stage == "perception", (
+        "--from needs --out (the run to resume)"
+    )
+    a.out = a.out or f"outputs/{datetime.now():%Y%m%d_%H%M%S}"
+    print("run dir:", a.out)
     r = Run(a.out)
     r.dir.mkdir(parents=True, exist_ok=True)
     for name in names[names.index(a.start_stage) : names.index(a.end_stage) + 1]:
