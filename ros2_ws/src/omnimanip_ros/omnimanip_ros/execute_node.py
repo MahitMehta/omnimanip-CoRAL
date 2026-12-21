@@ -46,6 +46,7 @@ to <run>/videos/exec_<start time>_camera1.webm (VP8; a new file per execute; non
 checks; by default the one run_task's grasp reach check used (grasp/grasp.json; cuRobo for older runs).
 
     ros2 run omnimanip_ros execute --run $RUNS_DIR/<stamp> [--speed 0.1] [--planner rrt] [--controller scaled_joint_trajectory_controller]
+    ros2 run omnimanip_ros undo --run $RUNS_DIR/<stamp>      # take it back (undo_node.py); execute prints this command
 """
 
 import argparse
@@ -499,6 +500,7 @@ class Executor(Node):
             "position": r.position,
             "stalled": r.stalled,
             "reached_goal": r.reached_goal,
+            "t": round(time.time(), 2),  # undo opens here, between the logged motions
         }
 
 
@@ -1098,6 +1100,10 @@ def main():
             )
         )
         print("exec:", log["status"])
+        print(
+            "undo (moves the arm back, opens the gripper where it closed; no gates): "
+            f"ros2 run omnimanip_ros undo --run {a.run}"
+        )
         ex.shutdown()
         rclpy.try_shutdown()
 

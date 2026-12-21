@@ -93,6 +93,11 @@ Everything runs on CoRAL (`ssh coral`) except the robot laptop's driver, camera 
    docker exec -it OmniManipROS bash -c 'umask 0 && source install/setup.bash && \
      ros2 run omnimanip_ros execute --run $RUNS_DIR/$(ls -t $RUNS_DIR | head -1)'
    ```
+   **Undo** (execute prints it at the end, completed or not): runs `exec.json`'s joint paths in reverse, opening the gripper where the grasp closed it, back to where the arm began; no gates, it never closes the gripper, and it refuses if the arm is on none of the logged paths.
+   ```bash
+   docker exec -it OmniManipROS bash -c 'umask 0 && source install/setup.bash && \
+     ros2 run omnimanip_ros undo --run $RUNS_DIR/<stamp>'
+   ```
 8. **After**: `docker stop OmniManipROS`, kill the sidecar. Copy a run home with
    `rsync -a --exclude '*.obj' --exclude '*.glb' coral:omnimanip/outputs/runs/<stamp> outputs/runs/`.
 
