@@ -5,7 +5,7 @@ Task: "{instruction}"
 
 1. Select the objects relevant to the task. Give each a short object_ID and its bbox_ID. Objects needed but not detected (e.g. the gripper, the table) get bbox_ID -1.
 2. Partition the task into sequential stages. Each stage has an action from [grasp, place-and-release, place-and-hold, push, pull, rotate, pour], an active object (the one initiating the interaction) and a passive object (the one acted upon). The gripper is the active object when it acts directly on an object. place-and-release moves the held object to its place and lets go of it there (e.g. a cup set down on a dish); place-and-hold moves it there and keeps holding it (e.g. a tool brought into position on something).
-3. For every stage, give the interaction element of its active and passive object: the object part where the interaction happens, and whether that part is visible and tangible (e.g. a handle) or not (e.g. the center of an opening).
+3. For every stage, give the interaction element of its active and passive object: the object part where the interaction happens, and whether that part is visible and tangible (e.g. a handle) or not (e.g. the center of an opening). A visible and tangible part is located by picking one pixel of it in the camera image and reading the depth there, so it must be a surface the camera sees directly. A point inside a container (e.g. the center of an opening, or the inside bottom of a box, bowl or cup) is not visible and tangible: at that pixel the camera's depth hits a wall or the rim, so it is located on the object's 3D model instead.
 
 Example for the task "Pick up cup onto dish":
 {{"Task Name": "Pick up cup onto dish",
