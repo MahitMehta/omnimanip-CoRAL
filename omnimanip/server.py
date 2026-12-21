@@ -234,6 +234,7 @@ def grasp(r):
         if r.get("ideal_grasp")
         else None
     )
+    grasp_points = r["grasp_points"]  # the heatmap's centres (canonical)
     if rep is not None:  # hand-set pose: only the real-gripper and reach checks apply
         # grown: SAM3's mask misses the thin handle's edge, and its pixels would count as another object at the fingers
         own = (
@@ -245,6 +246,11 @@ def grasp(r):
         )
         ok = G.feasible(rep, r["depth"], r["K"], own, r["table_plane"])
         counts = {"ideal": rep["n"], "real_gripper": int(ok.sum())}
+        # the heatmap centred across the axis from the VLM's grasp dots: the pick is on the far side of them
+        if G.IDEAL_GRASPS[o["name"]].get("opposite_dots"):
+            dots = np.asarray(r["grasp_points"]) @ T[:3, :3].T + T[:3, 3]
+            far = G.across_axis(o["name"], dots, o["cam_T_obj"])
+            grasp_points = (far - T[:3, 3]) @ T[:3, :3]
     else:
         steer = {}
         if (
@@ -266,7 +272,7 @@ def grasp(r):
     picked, tried = G.choose_reachable(
         rep,
         T,
-        r["grasp_points"],
+        grasp_points,
         ok,
         r["depth"],
         r["K"],

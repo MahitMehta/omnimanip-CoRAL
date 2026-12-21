@@ -11,6 +11,7 @@ from functools import cache
 import cv2
 import numpy as np
 from manip_bridge.zmq_client import SidecarClient
+from scipy.spatial.transform import Rotation
 
 from . import gripper, mesh_cache, viz
 from .config import HOST, SIDECARS
@@ -52,9 +53,13 @@ MIN_DEPTH, MAX_OPEN = (
 # Sponge: stands on its short end (12.2 cm tall, 7.3 wide, 2.3 thick; its edges are tilted in the mesh, so the axes are
 # its oriented box's), approached horizontally onto the back face (away from the camera on its source run), jaws closing
 # across the width, 4 cm above centre: at centre the gripper body comes within 1 cm of the table.
-# Mug: the handle (a 1.45 cm thick loop, its outer bar 6.2-6.9 cm from the mug's axis, its top 2.4 cm above mid height)
-# 6.15 cm out and 2 cm above mid height, approached straight down the mug's axis (its bottom face's normal), jaws
-# closing across the loop, fingertips 0.75 cm above mid height: at 1.5 cm above it a palm sphere met the rim.
+# Mug: the rim (a single-walled cup, its wall 4.0 cm from the axis under a rolled lip reaching 4.8 cm in the top 4 mm),
+# approached straight down the axis (the bottom face's normal), jaws closing across the wall (one finger inside),
+# centred 4.3 cm out and 0.8 cm below the rim, fingertips 1.8 cm below it. The registered yaw is unreliable (run
+# 20261221_032044 put the mesh's handle 40 deg off the real one), so "about_axis" gives the pinch every AXIS_STEP_DEG
+# around the axis and "opposite_dots" picks the one across the axis from the VLM's grasp dots (the real handle, from
+# depth): the handle joins the wall 1-1.5 cm below the rim on its own side.
+AXIS_STEP_DEG = 30
 IDEAL_GRASPS = {
     "teapot": {
         "mesh_id": 1793654715,
@@ -83,11 +88,13 @@ IDEAL_GRASPS = {
     },
     "mug": {
         "mesh_id": 1793654710,
-        "center": (0.0501, 0.015, 0.0128),
-        "approach": (-0.058, -0.981, -0.186),
-        "closing": (0.215, 0.17, -0.962),
-        "width": 0.015,
-        "depth": 0.0125,
+        "center": (0.0337, 0.0295, 0.0026),
+        "approach": (-0.0618, -0.9803, -0.1876),
+        "closing": (0.998, -0.0629, 0.0),
+        "width": 0.01,
+        "depth": 0.01,
+        "about_axis": ((-0.0112, 0.0013, -0.0033), (0.0618, 0.9803, 0.1876)),
+        "opposite_dots": True,
     },
 }
 
@@ -190,7 +197,8 @@ def feasible(rep, depth, K, mask, plane):
 
 def ideal_grasp(name, mesh_path, cam_T_obj):
     """The hand-set grasp for object `name` as an AnyGrasp-style reply: the pose and its 180 deg flip about the approach
-    (the gripper is symmetric), and with "either_face" the same from the opposite side. Refuses a mesh other than the cached one it was set on. None if `name` has no entry."""
+    (the gripper is symmetric), with "either_face" the same from the opposite side, with "about_axis" (point, direction)
+    all of these turned about that axis every AXIS_STEP_DEG. Refuses a mesh other than the cached one it was set on. None if `name` has no entry."""
     g = IDEAL_GRASPS.get(name)
     if g is None:
         return None
@@ -208,23 +216,45 @@ def ideal_grasp(name, mesh_path, cam_T_obj):
     y = np.asarray(g["closing"], float)
     y = y - (y @ x) * x
     y /= np.linalg.norm(y)
+    c = np.asarray(g["center"], float)
+    turns = [np.eye(3)]
+    if "about_axis" in g:  # the same pinch turned about the axis, through its point
+        p0, a = (np.asarray(v, float) for v in g["about_axis"])
+        turns = [
+            Rotation.from_rotvec(np.radians(d) * a / np.linalg.norm(a)).as_matrix()
+            for d in range(0, 360, AXIS_STEP_DEG)
+        ]
+        c = [p0 + Rt @ (c - p0) for Rt in turns]
+    else:
+        c = [c]
     cam_T_obj = np.asarray(cam_T_obj, float)
-    faces = (x, -x) if g.get("either_face") else (x,)
-    rotations = [
-        cam_T_obj[:3, :3] @ np.c_[f, s * y, s * np.cross(f, y)]
-        for f in faces
-        for s in (1, -1)
-    ]
-    t = cam_T_obj[:3, :3] @ np.asarray(g["center"], float) + cam_T_obj[:3, 3]
+    R, t = cam_T_obj[:3, :3], cam_T_obj[:3, 3]
+    rotations, translations = [], []
+    for Rt, ck in zip(turns, c):
+        xk, yk = Rt @ x, Rt @ y
+        for f in (xk, -xk) if g.get("either_face") else (xk,):
+            for s in (1, -1):
+                rotations.append(R @ np.c_[f, s * yk, s * np.cross(f, yk)])
+                translations.append(R @ ck + t)
     k = len(rotations)
     return {
         "n": k,
         "rotations": np.array(rotations),
-        "translations": np.array([t] * k),
+        "translations": np.array(translations),
         "widths": np.full(k, g["width"]),
         "depths": np.full(k, g["depth"]),
         "scores": np.ones(k),
     }
+
+
+def across_axis(name, points_cam, cam_T_obj):
+    """Camera-frame points mirrored through the "about_axis" line of `name`'s ideal grasp (the far side of the object)."""
+    p0, a = (np.asarray(v, float) for v in IDEAL_GRASPS[name]["about_axis"])
+    T = np.asarray(cam_T_obj, float)
+    p0, a = T[:3, :3] @ p0 + T[:3, 3], T[:3, :3] @ a / np.linalg.norm(a)
+    v = np.asarray(points_cam, float) - p0
+    along = (v @ a)[:, None] * a
+    return p0 + along - (v - along)
 
 
 def reaches(rep, i, T_base_cam, q, planner="curobo"):
